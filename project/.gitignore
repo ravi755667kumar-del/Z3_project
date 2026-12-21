@@ -30,8 +30,18 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files (keep secrets local; track .env.example template if desired)
+.env
 .env*
+!.env.example
+
+# Flowstate local runtime data & gws CLI local credentials
+.flowstate-data.json
+client_secret.json
+credentials.enc
+.gemini/
+.cursor/mcp.json
+.vscode/mcp.json
 
 # vercel
 .vercel

@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
+import { WorkspaceMark } from "./_components/WorkspaceMark";
 
 const features = [
   {
@@ -90,14 +92,6 @@ const workspaceApps = [
   { name: "Google Calendar", detail: "Time, taken care of", kind: "calendar" },
 ];
 
-function WorkspaceMark({ kind }: { kind: string }) {
-  if (kind === "gmail") return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285f4" d="M6 15v24h7V20z"/><path fill="#34a853" d="M35 20v19h7V15z"/><path fill="#ea4335" d="m6 15 6-5 12 10 12-10 6 5-18 15z"/><path fill="#c5221f" d="M35 20v19h7V15z"/><path fill="#fbbc04" d="M6 15v24h7V20z"/></svg>;
-  if (kind === "meet") return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#00832d" d="M8 13a4 4 0 0 1 4-4h17a4 4 0 0 1 4 4v6l9-6v22l-9-6v6a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4z"/><path fill="#2684fc" d="M8 13a4 4 0 0 1 4-4h9v15H8z"/><path fill="#00ac47" d="M21 9h8a4 4 0 0 1 4 4v6l-12 5z"/><path fill="#ffba00" d="m33 19 9-6v22l-9-6z"/></svg>;
-  if (kind === "drive") return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#00832d" d="m15 7 8 0-13 23-4-7z"/><path fill="#0066da" d="m10 30 4 7h23l4-7z"/><path fill="#ffba00" d="M23 7h8l14 23h-8z"/><path fill="#ea4335" d="m31 7 14 23-4 7-14-23z"/></svg>;
-  if (kind === "sheets") return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#188038" d="M11 6h18l10 10v25a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3"/><path fill="#34a853" d="M29 6v10h10z"/><path fill="none" stroke="#fff" strokeWidth="2.3" d="M15 22h18M15 28h18M15 34h18M21 20v17M27 20v17"/></svg>;
-  return <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285f4" d="M11 8h26a3 3 0 0 1 3 3v26a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V11a3 3 0 0 1 3-3"/><path fill="#ea4335" d="M11 8h26a3 3 0 0 1 3 3v5H8v-5a3 3 0 0 1 3-3"/><path fill="#fff" d="M8 16h32v5H8zM16 26h5v5h-5zm11 0h5v5h-5z"/></svg>;
-}
-
 function WorkspacePreview() {
   return (
     <div className="workspace-visual" aria-label="Preview of an AI agent keeping work in sync">
@@ -182,14 +176,14 @@ export default function Home() {
         <header className="legacy-header">
           <a className="legacy-wordmark" href="#home"><span>✳</span>flowstate<span className="wordmark-dot">.</span></a>
           <nav aria-label="Main navigation"><a href="#analytics">AI insights</a><a href="#integrations">Integrations</a><a href="#inner-page">Why flowstate</a></nav>
-          <a className="legacy-header-cta" href="mailto:hello@flowstate.ai">Get early access <span>↗</span></a>
+          <Link className="legacy-header-cta" href="/workspace">Let&apos;s Start <span>↗</span></Link>
         </header>
         <section className="legacy-hero" id="home">
           <div className="legacy-hero-copy">
             <span className="legacy-kicker"><i /> AI AGENTS, MEET YOUR WORKDAY</span>
             <h2>More flow.<br/><span>Less busywork.</span></h2>
             <p>Meet the AI agents that bring your Google Workspace together. Your inbox, meetings, files, and plans — handled seamlessly, so you can focus on what matters.</p>
-            <div className="legacy-actions"><a href="mailto:hello@flowstate.ai" className="legacy-primary">Get early access <span>↗</span></a><a href="#inner-page" className="legacy-secondary"><i>▶</i> See how it works</a></div>
+            <div className="legacy-actions"><Link href="/workspace" className="legacy-primary">Let&apos;s Start <span>↗</span></Link><a href="#inner-page" className="legacy-secondary"><i>▶</i> See how it works</a></div>
             <div className="legacy-proof"><div className="proof-avatars"><i>A</i><i>M</i><i>J</i></div><div><strong>★★★★★</strong><small>For people with a lot on their plate</small></div></div>
           </div>
           <WorkspacePreview />
@@ -238,7 +232,7 @@ export default function Home() {
                 <li key={benefit}><CheckIcon /><span>{benefit}</span></li>
               ))}
             </ul>
-            <a className="feature-cta" href="mailto:hello@flowstate.ai">Automate Today <span>↗</span></a>
+            <Link className="feature-cta" href="/workspace">Automate Today <span>↗</span></Link>
           </div>
           <NetworkIllustration />
         </div>
