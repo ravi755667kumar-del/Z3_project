@@ -1,6 +1,7 @@
 export type NavItemId =
   | "overview"
   | "agent"
+  | "history"
   | "inbox"
   | "calendar"
   | "drive"
@@ -32,6 +33,13 @@ export const workspaceNavItems: WorkspaceNavItem[] = [
     href: "/workspace/agent",
     group: "WORKSPACE",
     subtitle: "Ask questions or delegate multi-app tasks",
+  },
+  {
+    id: "history",
+    label: "History",
+    href: "/workspace/history",
+    group: "WORKSPACE",
+    subtitle: "Emails, Calendar bookings, Meet & Docs log by date and time",
   },
   {
     id: "inbox",

@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import {
   AutonomyMode,
   readFlowstateData,
+  recordActivityHistory,
   updateFlowstateData,
 } from "@/lib/store";
 
@@ -44,6 +45,15 @@ export async function POST(request: Request) {
           : current.settings.meetingNotes,
     },
   }));
+
+  await recordActivityHistory({
+    service: "settings",
+    action: "Settings Updated",
+    title: `Autonomy: ${updated.settings.autonomy}`,
+    detail: `Daily digest: ${updated.settings.dailyDigest ? "On" : "Off"} · Meet notes: ${updated.settings.meetingNotes ? "On" : "Off"}`,
+    status: "updated",
+    linkUrl: "/workspace/settings",
+  });
 
   return NextResponse.json({ settings: updated.settings });
 }

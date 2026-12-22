@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ChatbotWidget } from "../_components/ChatbotWidget";
 import { WorkspaceShell } from "./_components/WorkspaceShell";
 
 export const metadata: Metadata = {
@@ -12,5 +13,10 @@ export default function WorkspaceLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <WorkspaceShell>{children}</WorkspaceShell>;
+  return (
+    <>
+      <WorkspaceShell>{children}</WorkspaceShell>
+      <ChatbotWidget />
+    </>
+  );
 }

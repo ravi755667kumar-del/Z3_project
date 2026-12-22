@@ -2,38 +2,32 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { ChatbotIcon, FaqAccordion } from "../../_components/chatbot-shared";
+import { GwsStatusInfo } from "../../_components/chatbot-shared";
 
 interface ChatMessage {
   id: string;
   role: "agent" | "user";
   text: string;
   source?: string;
-  draftSaved?: boolean;
+  draftId?: string;
   draftStatus?: "Needs Review" | "Auto-Replied";
-}
-
-interface GwsStatusInfo {
-  installed: boolean;
-  authenticated: boolean;
-  account?: string;
-  message: string;
+  actionLink?: { label: string; href: string };
 }
 
 const initialMessages: ChatMessage[] = [
   {
     id: "m1",
     role: "agent",
-    text: "Morning Alex! Ask me to draft or send any email — I will save it as a draft via gws CLI first before sending.",
-    source: "gws CLI · Gmail · Calendar · Sheets",
+    text: "Morning Alex! Ask me to draft or send an email (saved first), schedule a Google Calendar + Meet event, create an instant Meet room, or write a Google Doc via gws CLI.",
+    source: "gws CLI · Gmail · Calendar · Meet · Docs",
   },
 ];
 
 const quickPrompts = [
   "Draft an email to maya@northstar.example about Q4 renewal seats",
-  "Summarize my 4 unread client emails",
-  "Prep talking points for my 2:30 PM Meet",
-  "Why did Friday revenue jump 18.6%?",
+  "Schedule a meeting tomorrow with Google Meet",
+  "Create an instant Google Meet link",
+  "Create a Google Doc titled Weekly Sync Notes",
 ];
 
 export default function AgentPage() {
@@ -92,7 +86,8 @@ export default function AgentPage() {
         source?: string;
         error?: string;
         gwsStatus?: GwsStatusInfo;
-        savedDraft?: { status?: "Needs Review" | "Auto-Replied" } | null;
+        savedDraft?: { id?: string; status?: "Needs Review" | "Auto-Replied" } | null;
+        actionLink?: { label: string; href: string };
       };
 
       if (data.gwsStatus) {
@@ -106,8 +101,9 @@ export default function AgentPage() {
           role: "agent",
           text: data.reply || data.error || "Could not process prompt.",
           source: data.source || "gws CLI",
-          draftSaved: Boolean(data.savedDraft),
+          draftId: data.savedDraft?.id,
           draftStatus: data.savedDraft?.status,
+          actionLink: data.actionLink,
         },
       ]);
     } catch {
@@ -138,8 +134,8 @@ export default function AgentPage() {
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eceeed] pb-4">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#267d61] text-white">
-                <ChatbotIcon className="h-5 w-5" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#267d61] text-sm font-bold text-white">
+                ✳
               </span>
               <div>
                 <h2 className="text-sm font-bold text-[#0a0a0a]">Flowstate Co-Pilot</h2>
@@ -175,15 +171,25 @@ export default function AgentPage() {
                         Source: {msg.source}
                       </span>
                     )}
-                    {msg.draftSaved && (
+                    {msg.draftId && (
                       <Link
                         href="/workspace/inbox"
                         className="text-[11px] font-bold text-[#0a0a0a] underline decoration-[#267d61] underline-offset-2 hover:text-[#267d61]"
                       >
                         {msg.draftStatus === "Auto-Replied"
-                          ? "View Sent Email in Inbox →"
-                          : "Review & Send in Inbox →"}
+                          ? "View Sent in Inbox →"
+                          : "Open in Inbox →"}
                       </Link>
+                    )}
+                    {msg.actionLink && (
+                      <a
+                        href={msg.actionLink.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-bold text-[#0a0a0a] underline decoration-[#267d61] underline-offset-2 hover:text-[#267d61]"
+                      >
+                        {msg.actionLink.label}
+                      </a>
                     )}
                   </div>
                 </div>
@@ -221,7 +227,7 @@ export default function AgentPage() {
               disabled={submitting}
               className="ws-btn-teal shrink-0 disabled:opacity-60"
             >
-              {submitting ? "Saving..." : "Send ↑"}
+              {submitting ? "Sending..." : "Send ↑"}
             </button>
           </form>
         </div>
@@ -261,22 +267,6 @@ export default function AgentPage() {
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="ws-card">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <span className="ws-kicker">FAQ</span>
-              <h3 className="mt-1 text-base font-bold text-[#0a0a0a]">Quick Help &amp; Chatbot Guide</h3>
-            </div>
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#eaf4f0] text-[#267d61]">
-              <ChatbotIcon className="h-4.5 w-4.5" />
-            </span>
-          </div>
-          <p className="mt-1 mb-3 text-xs text-[#565b59]">
-            How prompt drafting, draft saving, and gws CLI sending work.
-          </p>
-          <FaqAccordion compact onAskAi={(prompt) => void sendPrompt(prompt)} />
         </div>
       </aside>
     </div>

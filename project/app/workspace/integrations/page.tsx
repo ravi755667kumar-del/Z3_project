@@ -6,17 +6,22 @@ import { WorkspaceMark } from "../../_components/WorkspaceMark";
 interface IntegrationItem {
   id: string;
   name: string;
-  category: "Google Workspace" | "Business Stack";
   description: string;
   connected: boolean;
-  googleKind?: string;
-  badgeText?: string;
+  googleKind: string;
 }
 
 interface GwsStatusInfo {
   installed: boolean;
   authenticated: boolean;
   account?: string;
+  services?: {
+    gmail: boolean;
+    calendar: boolean;
+    docs: boolean;
+    drive: boolean;
+    meet: boolean;
+  };
   message: string;
 }
 
@@ -24,81 +29,64 @@ const initialIntegrations: IntegrationItem[] = [
   {
     id: "gmail",
     name: "Gmail (gws CLI)",
-    category: "Google Workspace",
     description: "Save AI drafts first and send emails via Google Workspace CLI.",
     connected: false,
     googleKind: "gmail",
   },
   {
+    id: "calendar",
+    name: "Google Calendar (gws CLI)",
+    description: "Read upcoming schedules and create Calendar events automatically.",
+    connected: false,
+    googleKind: "calendar",
+  },
+  {
     id: "meet",
-    name: "Google Meet",
-    category: "Google Workspace",
-    description: "Capture meeting summaries and sync follow-up action items.",
+    name: "Google Meet (gws CLI)",
+    description: "Create instant Meet rooms and attach Meet links to Calendar events.",
     connected: false,
     googleKind: "meet",
   },
   {
+    id: "docs",
+    name: "Google Docs (gws CLI)",
+    description: "Create and write meeting notes, briefs, and proposals in Google Docs.",
+    connected: false,
+    googleKind: "docs",
+  },
+  {
     id: "drive",
     name: "Google Drive",
-    category: "Google Workspace",
-    description: "Organize proposals, decks, and transcripts automatically.",
+    description: "Index and search Docs, proposals, and workspace files automatically.",
     connected: false,
     googleKind: "drive",
   },
   {
     id: "sheets",
     name: "Google Sheets",
-    category: "Google Workspace",
     description: "Keep weekly performance and KPI spreadsheets continuously synced.",
     connected: false,
     googleKind: "sheets",
   },
-  {
-    id: "calendar",
-    name: "Google Calendar",
-    category: "Google Workspace",
-    description: "Optimize meeting blocks and protect deep work time.",
-    connected: false,
-    googleKind: "calendar",
-  },
-  {
-    id: "shopify",
-    name: "Shopify",
-    category: "Business Stack",
-    description: "Stream order volume and storefront metrics into daily digests.",
-    connected: true,
-    badgeText: "S",
-  },
-  {
-    id: "github",
-    name: "GitHub",
-    category: "Business Stack",
-    description: "Track engineering sprint velocity and release notes.",
-    connected: true,
-    badgeText: "G",
-  },
-  {
-    id: "slack",
-    name: "Slack",
-    category: "Business Stack",
-    description: "Deliver crisp agent briefings directly to team channels.",
-    connected: false,
-    badgeText: "#",
-  },
-  {
-    id: "zendesk",
-    name: "Zendesk",
-    category: "Business Stack",
-    description: "Monitor customer escalations and response SLA signals.",
-    connected: true,
-    badgeText: "Z",
-  },
 ];
+
+function isServiceAuthorized(
+  id: string,
+  services?: GwsStatusInfo["services"]
+): boolean {
+  if (!services) return false;
+  if (id === "gmail") return services.gmail;
+  if (id === "calendar") return services.calendar;
+  if (id === "meet") return services.meet;
+  if (id === "docs") return services.docs;
+  if (id === "drive") return services.drive;
+  return false;
+}
 
 export default function IntegrationsPage() {
   const [items, setItems] = useState(initialIntegrations);
-  const [category, setCategory] = useState<"All" | "Google Workspace" | "Business Stack">("All");
   const [gwsStatus, setGwsStatus] = useState<GwsStatusInfo | null>(null);
+  const [loginCommand, setLoginCommand] = useState<string>("");
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -109,21 +97,21 @@ export default function IntegrationsPage() {
         (
           data: {
             gwsStatus?: GwsStatusInfo;
+            loginCommand?: string;
             pausedIntegrations?: string[];
           } | null
         ) => {
           if (!active || !data) return;
           if (data.gwsStatus) setGwsStatus(data.gwsStatus);
+          if (data.loginCommand) setLoginCommand(data.loginCommand);
           const paused = new Set(data.pausedIntegrations ?? []);
-          const gwsReady = Boolean(
+          const gwsAuthed = Boolean(
             data.gwsStatus?.installed && data.gwsStatus?.authenticated
           );
           setItems((prev) =>
             prev.map((item) => {
-              if (item.category === "Google Workspace") {
-                return { ...item, connected: gwsReady && !paused.has(item.id) };
-              }
-              return { ...item, connected: !paused.has(item.id) };
+              const scoped = isServiceAuthorized(item.id, data.gwsStatus?.services);
+              return { ...item, connected: gwsAuthed && scoped && !paused.has(item.id) };
             })
           );
         }
@@ -138,13 +126,15 @@ export default function IntegrationsPage() {
   async function toggleConnection(item: IntegrationItem) {
     setNotice(null);
     if (
-      item.category === "Google Workspace" &&
       !item.connected &&
-      (!gwsStatus?.installed || !gwsStatus?.authenticated)
+      (!gwsStatus?.installed ||
+        !gwsStatus?.authenticated ||
+        !isServiceAuthorized(item.id, gwsStatus?.services))
     ) {
       setNotice(
-        gwsStatus?.message ||
-          "Install gws (`npm install -g @googleworkspace/cli`) and run `gws auth login` in your terminal to connect Google Workspace."
+        `Authorize ${item.name} in gws CLI by running: ${
+          loginCommand || "gws auth login"
+        }`
       );
       return;
     }
@@ -163,28 +153,14 @@ export default function IntegrationsPage() {
     }).catch(() => undefined);
   }
 
-  const visible = items.filter((item) =>
-    category === "All" ? true : item.category === category
-  );
-
   return (
     <div className="space-y-6">
       <div className="ws-card flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          {(["All", "Google Workspace", "Business Stack"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setCategory(tab)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                category === tab
-                  ? "bg-[#267d61] text-white"
-                  : "bg-[#f2f5f4] text-[#0a0a0a] hover:bg-[#e3eee9]"
-              }`}
-            >
-              {tab}
-            </button>
-          ))}
+        <div>
+          <span className="ws-kicker">GOOGLE WORKSPACE</span>
+          <h2 className="mt-1 text-base font-bold text-[#0a0a0a]">
+            Connected Workspace Apps
+          </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {gwsStatus && (
@@ -208,21 +184,17 @@ export default function IntegrationsPage() {
 
       {notice && (
         <div className="ws-card border-[#dce8e3] bg-[#f4f8f6] text-xs font-medium text-[#0a0a0a]">
-          {notice}
+          <code className="break-all">{notice}</code>
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {visible.map((item) => (
+        {items.map((item) => (
           <article key={item.id} className="ws-card flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-3">
                 <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#e4e7e6] bg-white p-2">
-                  {item.googleKind ? (
-                    <WorkspaceMark kind={item.googleKind} />
-                  ) : (
-                    <span className="text-sm font-bold text-[#0a0a0a]">{item.badgeText}</span>
-                  )}
+                  <WorkspaceMark kind={item.googleKind} />
                 </span>
                 <span className={item.connected ? "ws-pill" : "ws-pill ws-pill-dark"}>
                   {item.connected ? "Connected" : "Disconnected"}

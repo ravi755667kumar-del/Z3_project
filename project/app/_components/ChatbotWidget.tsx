@@ -3,29 +3,23 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
-import { ChatbotIcon, FaqAccordion } from "./chatbot-shared";
+import { ChatbotIcon, GwsStatusInfo } from "./chatbot-shared";
 
 interface WidgetMessage {
   id: string;
   role: "agent" | "user";
   text: string;
   source?: string;
-  draftSaved?: boolean;
+  draftId?: string;
   draftStatus?: "Needs Review" | "Auto-Replied";
-}
-
-interface GwsStatusInfo {
-  installed: boolean;
-  authenticated: boolean;
-  account?: string;
-  message: string;
+  actionLink?: { label: string; href: string };
 }
 
 const initialWidgetMessages: WidgetMessage[] = [
   {
     id: "w-1",
     role: "agent",
-    text: "Hi! Ask a question, browse FAQs, or ask me to draft an email — I save every draft via gws CLI before sending.",
+    text: "Hi! Ask me to draft an email (saved to Inbox before sending), schedule a Google Calendar + Meet event, create a Meet link, or write a Google Doc via gws CLI.",
     source: "Flowstate AI · gws CLI",
   },
 ];
@@ -41,7 +35,6 @@ const defaultTools = {
 export function ChatbotWidget() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<"chat" | "faq">("faq");
   const [messages, setMessages] = useState<WidgetMessage[]>(initialWidgetMessages);
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -63,8 +56,8 @@ export function ChatbotWidget() {
     };
   }, []);
 
-  // Full-screen AI Agent view already displays the chat and right-side FAQ card.
-  if (pathname === "/workspace/agent") {
+  // Show only inside /workspace; /workspace/agent already has the full chatbot view.
+  if (!pathname?.startsWith("/workspace") || pathname === "/workspace/agent") {
     return null;
   }
 
@@ -72,7 +65,6 @@ export function ChatbotWidget() {
     const trimmed = text.trim();
     if (!trimmed || submitting) return;
 
-    setTab("chat");
     setOpen(true);
     setMessages((prev) => [
       ...prev,
@@ -97,11 +89,17 @@ export function ChatbotWidget() {
         source?: string;
         error?: string;
         gwsStatus?: GwsStatusInfo;
-        savedDraft?: { status?: "Needs Review" | "Auto-Replied" } | null;
+        savedDraft?: { id?: string; status?: "Needs Review" | "Auto-Replied" } | null;
+        bookedEvent?: { id?: string } | null;
+        actionLink?: { label: string; href: string };
       };
 
       if (data.gwsStatus) {
         setGwsStatus(data.gwsStatus);
+      }
+
+      if (data.bookedEvent?.id) {
+        window.dispatchEvent(new CustomEvent("flowstate:calendar-updated"));
       }
 
       setMessages((prev) => [
@@ -111,8 +109,9 @@ export function ChatbotWidget() {
           role: "agent",
           text: data.reply || data.error || "Could not process prompt.",
           source: data.source || "gws CLI",
-          draftSaved: Boolean(data.savedDraft),
+          draftId: data.savedDraft?.id,
           draftStatus: data.savedDraft?.status,
+          actionLink: data.actionLink,
         },
       ]);
     } catch {
@@ -141,16 +140,16 @@ export function ChatbotWidget() {
     <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">
       {open && (
         <section
-          aria-label="Flowstate AI Chatbot and FAQ"
-          className="flex h-[min(520px,calc(100vh-110px))] w-[min(390px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-[#dce8e3] bg-white shadow-[0_18px_45px_rgba(10,10,10,0.16)]"
+          aria-label="Flowstate AI Chatbot"
+          className="flex h-[min(540px,calc(100vh-110px))] w-[min(395px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-[#dce8e3] bg-white shadow-[0_18px_45px_rgba(10,10,10,0.16)]"
         >
           <header className="flex items-center justify-between gap-2 border-b border-[#eceeed] bg-[#f4f8f6] px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#267d61] text-white">
-                <ChatbotIcon className="h-4.5 w-4.5" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#267d61] text-sm font-bold text-white">
+                ✳
               </span>
               <div>
-                <h2 className="text-xs font-bold text-[#0a0a0a]">Flowstate AI &amp; FAQ</h2>
+                <h2 className="text-xs font-bold text-[#0a0a0a]">Flowstate AI Chatbot</h2>
                 <p className="flex items-center gap-1.5 text-[11px] text-[#565b59]">
                   <span
                     className={`inline-block h-1.5 w-1.5 rounded-full ${
@@ -159,7 +158,7 @@ export function ChatbotWidget() {
                   />
                   {gwsReady
                     ? `gws CLI (${gwsStatus?.account || "Connected"})`
-                    : "Drafts saved locally"}
+                    : "gws CLI"}
                 </p>
               </div>
             </div>
@@ -183,76 +182,52 @@ export function ChatbotWidget() {
             </div>
           </header>
 
-          <div className="flex gap-1.5 border-b border-[#eceeed] bg-white px-3 py-2">
-            <button
-              type="button"
-              onClick={() => setTab("faq")}
-              className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                tab === "faq"
-                  ? "bg-[#267d61] text-white"
-                  : "bg-[#f2f5f4] text-[#0a0a0a] hover:bg-[#e3eee9]"
-              }`}
-            >
-              FAQ
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("chat")}
-              className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                tab === "chat"
-                  ? "bg-[#267d61] text-white"
-                  : "bg-[#f2f5f4] text-[#0a0a0a] hover:bg-[#e3eee9]"
-              }`}
-            >
-              AI Chatbot
-            </button>
-          </div>
-
-          {tab === "faq" ? (
-            <div className="flex-1 overflow-y-auto bg-[#f9fbfa] p-3">
-              <p className="mb-2.5 text-[11px] font-medium text-[#565b59]">
-                Quick answers about Flowstate &amp; Gmail drafting. Pick any item or switch to AI Chatbot.
-              </p>
-              <FaqAccordion compact onAskAi={(prompt) => void sendPrompt(prompt)} />
-            </div>
-          ) : (
-            <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-              {messages.map((msg) => (
+          <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+            {messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+              >
                 <div
-                  key={msg.id}
-                  className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                    msg.role === "user"
+                      ? "bg-[#0a0a0a] text-white"
+                      : "border border-[#dce8e3] bg-[#f4f8f6] text-[#0a0a0a]"
+                  }`}
                 >
-                  <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                      msg.role === "user"
-                        ? "bg-[#0a0a0a] text-white"
-                        : "border border-[#dce8e3] bg-[#f4f8f6] text-[#0a0a0a]"
-                    }`}
-                  >
-                    <p>{msg.text}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      {msg.source && (
-                        <span className="text-[10px] font-semibold text-[#267d61]">
-                          {msg.source}
-                        </span>
-                      )}
-                      {msg.draftSaved && (
-                        <Link
-                          href="/workspace/inbox"
-                          onClick={() => setOpen(false)}
-                          className="text-[10px] font-bold text-[#0a0a0a] underline decoration-[#267d61] underline-offset-2 hover:text-[#267d61]"
-                        >
-                          {msg.draftStatus === "Auto-Replied"
-                            ? "View Sent in Inbox →"
-                            : "Review & Send →"}
-                        </Link>
-                      )}
-                    </div>
+                  <p>{msg.text}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+                    {msg.source && (
+                      <span className="text-[10px] font-semibold text-[#267d61]">
+                        {msg.source}
+                      </span>
+                    )}
+                    {msg.draftId && (
+                      <Link
+                        href="/workspace/inbox"
+                        onClick={() => setOpen(false)}
+                        className="text-[10px] font-bold text-[#0a0a0a] underline decoration-[#267d61] underline-offset-2 hover:text-[#267d61]"
+                      >
+                        {msg.draftStatus === "Auto-Replied"
+                          ? "View Sent in Inbox →"
+                          : "Open in Inbox →"}
+                      </Link>
+                    )}
+                    {msg.actionLink && (
+                      <a
+                        href={msg.actionLink.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[10px] font-bold text-[#0a0a0a] underline decoration-[#267d61] underline-offset-2 hover:text-[#267d61]"
+                      >
+                        {msg.actionLink.label}
+                      </a>
+                    )}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+              </div>
+            ))}
+          </div>
 
           <form
             onSubmit={handleSubmit}
@@ -263,7 +238,7 @@ export function ChatbotWidget() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={submitting}
-              placeholder="Ask AI or draft an email..."
+              placeholder="Ask AI to draft an email (saved before sending)..."
               className="flex-1 rounded-xl border border-[#d5dbd8] bg-white px-3 py-2 text-xs text-[#0a0a0a] outline-none focus:border-[#267d61] disabled:opacity-60"
             />
             <button
@@ -280,19 +255,18 @@ export function ChatbotWidget() {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label={open ? "Close AI Chatbot and FAQ" : "Open AI Chatbot and FAQ"}
+        aria-label={open ? "Close AI Chatbot" : "Open AI Chatbot"}
         aria-expanded={open}
-        className="group relative flex h-14 w-14 items-center justify-center rounded-full bg-[#267d61] text-white shadow-[0_10px_28px_rgba(38,125,97,0.38)] transition hover:scale-105 hover:bg-[#1b5e48]"
+        className={`group relative flex items-center justify-center rounded-full transition hover:scale-105 ${
+          open
+            ? "h-12 w-12 bg-[#0a0a0a] text-white shadow-[0_10px_28px_rgba(10,10,10,0.28)]"
+            : "h-16 w-16 bg-transparent"
+        }`}
       >
         {open ? (
           <span className="text-lg font-bold leading-none">✕</span>
         ) : (
-          <ChatbotIcon className="h-6 w-6" />
-        )}
-        {!open && (
-          <span className="absolute -left-2 -top-1 rounded-full border border-white bg-[#0a0a0a] px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-white">
-            FAQ
-          </span>
+          <ChatbotIcon className="h-16 w-16 drop-shadow-[0_10px_22px_rgba(10,10,10,0.22)]" />
         )}
       </button>
     </div>

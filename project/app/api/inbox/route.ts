@@ -10,6 +10,7 @@ import {
 import {
   EmailThreadRecord,
   readFlowstateData,
+  recordActivityHistory,
   updateFlowstateData,
 } from "@/lib/store";
 
@@ -132,6 +133,16 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Draft not found" }, { status: 404 });
   }
 
+  await recordActivityHistory({
+    service: "gmail",
+    action: "Draft Updated",
+    title: updatedRecord.subject,
+    detail: updatedRecord.to ? `To: ${updatedRecord.to}` : "Recipient pending review",
+    status: "draft",
+    linkUrl: "/workspace/inbox",
+    metadata: { threadId: updatedRecord.id },
+  });
+
   return NextResponse.json({ thread: updatedRecord });
 }
 
@@ -225,6 +236,22 @@ export async function POST(request: Request) {
           return savedThread;
         }),
       };
+    });
+
+    await recordActivityHistory({
+      service: "gmail",
+      action: "Email Sent",
+      title: subject,
+      detail: `To: ${recipient}`,
+      status: "sent",
+      linkUrl: sent.messageId
+        ? `https://mail.google.com/mail/u/0/#all/${sent.messageId}`
+        : "/workspace/inbox",
+      metadata: {
+        threadId: body.id,
+        gmailDraftId: draftId,
+        gmailMessageId: sent.messageId,
+      },
     });
 
     return NextResponse.json({

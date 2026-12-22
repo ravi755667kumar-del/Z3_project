@@ -30,6 +30,15 @@ export function WorkspaceMark({ kind }: { kind: string }) {
       </svg>
     );
   }
+  if (kind === "docs") {
+    return (
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <path fill="#1a73e8" d="M11 6h18l10 10v25a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3" />
+        <path fill="#669df6" d="M29 6v10h10z" />
+        <path fill="none" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" d="M15 23h18M15 29h18M15 35h12" />
+      </svg>
+    );
+  }
   if (kind === "sheets") {
     return (
       <svg viewBox="0 0 48 48" aria-hidden="true">

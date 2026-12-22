@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { connection } from "next/server";
-import { getGwsAuthStatus } from "@/lib/gws";
-import { readFlowstateData, updateFlowstateData } from "@/lib/store";
+import { getGwsAuthStatus, GWS_FULL_LOGIN_COMMAND } from "@/lib/gws";
+import { getStorageMode, readFlowstateData, updateFlowstateData } from "@/lib/store";
 
 export async function GET() {
   await connection();
@@ -12,12 +12,10 @@ export async function GET() {
 
   return NextResponse.json({
     gwsStatus,
+    storageMode: getStorageMode(),
+    loginCommand: GWS_FULL_LOGIN_COMMAND,
     pausedIntegrations: store.pausedIntegrations,
     configuredTokens: {
-      github: Boolean(process.env.GITHUB_TOKEN?.trim()),
-      slack: Boolean(process.env.SLACK_BOT_TOKEN?.trim()),
-      shopify: Boolean(process.env.SHOPIFY_ACCESS_TOKEN?.trim()),
-      zendesk: Boolean(process.env.ZENDESK_API_TOKEN?.trim()),
       gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
       openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
     },

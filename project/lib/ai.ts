@@ -5,15 +5,40 @@ export interface GeneratedEmailDraft {
   body: string;
 }
 
+export interface GeneratedCalendarAction {
+  shouldCreate: boolean;
+  summary: string;
+  startIso: string;
+  endIso: string;
+  description?: string;
+  attendees?: string[];
+  withMeet?: boolean;
+}
+
+export interface GeneratedDocAction {
+  shouldCreate: boolean;
+  title: string;
+  content: string;
+}
+
+export interface GeneratedMeetAction {
+  shouldCreate: boolean;
+}
+
 export interface AgentGenerationResult {
   reply: string;
   source: string;
   emailDraft?: GeneratedEmailDraft;
+  calendarAction?: GeneratedCalendarAction;
+  docAction?: GeneratedDocAction;
+  meetAction?: GeneratedMeetAction;
 }
 
-const EMAIL_ADDRESS_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const EMAIL_ADDRESS_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
-const SYSTEM_INSTRUCTION = `You are Flowstate Co-Pilot inside a Google Workspace dashboard connected via the gws CLI.
+function buildSystemInstruction(nowIso: string): string {
+  return `You are Flowstate Co-Pilot inside a Google Workspace dashboard connected via the gws CLI.
+Current timestamp (ISO): ${nowIso}
 Return ONLY valid JSON matching this schema:
 {
   "reply": "concise helpful response to the user",
@@ -23,11 +48,32 @@ Return ONLY valid JSON matching this schema:
     "to": "recipient email if known, or empty string",
     "subject": "clear email subject",
     "body": "polite complete email body ready for review before sending"
+  },
+  "calendarAction": {
+    "shouldCreate": boolean,
+    "summary": "event title",
+    "startIso": "RFC3339 start datetime",
+    "endIso": "RFC3339 end datetime",
+    "description": "optional agenda/notes",
+    "attendees": ["email@example.com"],
+    "withMeet": boolean
+  },
+  "docAction": {
+    "shouldCreate": boolean,
+    "title": "Google Doc title",
+    "content": "initial document text"
+  },
+  "meetAction": {
+    "shouldCreate": boolean
   }
 }
 Rules:
-- Whenever the user asks to write, draft, reply to, or send an email/message to someone, set "emailDraft.shouldSave": true so the email is saved as a draft before sending.
-- If the request is NOT about writing or sending an email, omit "emailDraft" or set "shouldSave": false.`;
+- For email writing/sending requests, set "emailDraft.shouldSave": true so it is saved as a draft first.
+- For scheduling meetings or events, set "calendarAction.shouldCreate": true (set "withMeet": true if Google Meet is mentioned).
+- For creating a Google Doc / notes doc, set "docAction.shouldCreate": true.
+- For creating an instant standalone Google Meet link without scheduling a Calendar slot, set "meetAction.shouldCreate": true.
+- Omit any action object that is not requested.`;
+}
 
 function parseStructuredJson(text: string): AgentGenerationResult | null {
   try {
@@ -53,6 +99,35 @@ function parseStructuredJson(text: string): AgentGenerationResult | null {
           }
         : undefined;
 
+    const cal = parsed.calendarAction;
+    const validCalendar =
+      cal && cal.shouldCreate && cal.summary && cal.startIso && cal.endIso
+        ? {
+            shouldCreate: true,
+            summary: cal.summary.trim(),
+            startIso: cal.startIso.trim(),
+            endIso: cal.endIso.trim(),
+            description:
+              typeof cal.description === "string" ? cal.description.trim() : undefined,
+            attendees: Array.isArray(cal.attendees)
+              ? cal.attendees.filter((a): a is string => typeof a === "string" && a.includes("@"))
+              : [],
+            withMeet: Boolean(cal.withMeet),
+          }
+        : undefined;
+
+    const doc = parsed.docAction;
+    const validDoc =
+      doc && doc.shouldCreate && doc.title
+        ? {
+            shouldCreate: true,
+            title: doc.title.trim(),
+            content: typeof doc.content === "string" ? doc.content.trim() : "",
+          }
+        : undefined;
+
+    const validMeet = parsed.meetAction?.shouldCreate ? { shouldCreate: true } : undefined;
+
     return {
       reply: parsed.reply.trim(),
       source:
@@ -60,13 +135,20 @@ function parseStructuredJson(text: string): AgentGenerationResult | null {
           ? parsed.source.trim()
           : "Flowstate Co-Pilot",
       emailDraft: validDraft,
+      calendarAction: validCalendar,
+      docAction: validDoc,
+      meetAction: validMeet,
     };
   } catch {
     return null;
   }
 }
 
-async function callGemini(prompt: string, allowedTools: string[]): Promise<AgentGenerationResult | null> {
+async function callGemini(
+  prompt: string,
+  allowedTools: string[],
+  liveContext: string
+): Promise<AgentGenerationResult | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
@@ -79,13 +161,15 @@ async function callGemini(prompt: string, allowedTools: string[]): Promise<Agent
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+      systemInstruction: {
+        parts: [{ text: buildSystemInstruction(new Date().toISOString()) }],
+      },
       contents: [
         {
           role: "user",
           parts: [
             {
-              text: `Enabled workspace tools: ${allowedTools.join(", ") || "none"}.\nUser prompt: ${prompt}`,
+              text: `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
             },
           ],
         },
@@ -104,25 +188,31 @@ async function callGemini(prompt: string, allowedTools: string[]): Promise<Agent
   return parseStructuredJson(text);
 }
 
-async function callOpenAI(prompt: string, allowedTools: string[]): Promise<AgentGenerationResult | null> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return null;
+async function callOpenAICompatible(
+  endpoint: string,
+  apiKey: string | undefined,
+  model: string,
+  prompt: string,
+  allowedTools: string[],
+  liveContext: string
+): Promise<AgentGenerationResult | null> {
+  const trimmedKey = apiKey?.trim();
+  if (!trimmedKey) return null;
 
-  const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${trimmedKey}`,
     },
     body: JSON.stringify({
       model,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: SYSTEM_INSTRUCTION },
+        { role: "system", content: buildSystemInstruction(new Date().toISOString()) },
         {
           role: "user",
-          content: `Enabled workspace tools: ${allowedTools.join(", ") || "none"}.\nUser prompt: ${prompt}`,
+          content: `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
         },
       ],
     }),
@@ -136,15 +226,69 @@ async function callOpenAI(prompt: string, allowedTools: string[]): Promise<Agent
   return parseStructuredJson(text);
 }
 
-function buildFallbackReply(prompt: string): AgentGenerationResult {
+function buildFallbackReply(prompt: string, liveContext: string): AgentGenerationResult {
   const lower = prompt.toLowerCase();
-  const emailMatch = prompt.match(EMAIL_ADDRESS_RE);
+  const emailMatches = prompt.match(EMAIL_ADDRESS_RE) ?? [];
+  const looksLikeDoc =
+    /\b(doc|docs|document|meeting notes|notes)\b/.test(lower) &&
+    /\b(create|make|write|new|save|draft)\b/.test(lower);
+  const looksLikeInstantMeet =
+    /\b(google meet|meet link|meet room|video call|instant meet)\b/.test(lower) &&
+    /\b(create|start|generate|make|new|get)\b/.test(lower) &&
+    !/\b(schedule|calendar|tomorrow|pm|am|\d{1,2}:\d{2})\b/.test(lower);
+  const looksLikeSchedule =
+    /\b(schedule|calendar|book|invite|event|meeting)\b/.test(lower) &&
+    /\b(create|schedule|book|set|add|with|at|tomorrow|today)\b/.test(lower);
+
+  if (looksLikeDoc) {
+    const titleMatch = prompt.match(/(?:titled|called|about|for)\s+["']?([^"'\n.!?]{3,70})/i);
+    const title = titleMatch?.[1]?.trim() || "Flowstate Workspace Notes";
+    return {
+      reply: `Creating Google Doc "${title}" via gws CLI.`,
+      source: "gws CLI · Google Docs",
+      docAction: {
+        shouldCreate: true,
+        title,
+        content: `Created from Flowstate Co-Pilot prompt:\n\n${prompt.trim()}`,
+      },
+    };
+  }
+
+  if (looksLikeInstantMeet) {
+    return {
+      reply: "Creating an instant Google Meet link via gws CLI.",
+      source: "gws CLI · Google Meet",
+      meetAction: { shouldCreate: true },
+    };
+  }
+
+  if (looksLikeSchedule) {
+    const start = new Date(Date.now() + 60 * 60 * 1000);
+    start.setMinutes(0, 0, 0);
+    const end = new Date(start.getTime() + 30 * 60 * 1000);
+    const titleMatch = prompt.match(/(?:about|for|titled)\s+["']?([^"'\n.!?]{3,70})/i);
+    const summary = titleMatch?.[1]?.trim() || "Flowstate Sync";
+    return {
+      reply: `Scheduling "${summary}" on Google Calendar with a Meet link via gws CLI.`,
+      source: "gws CLI · Calendar & Meet",
+      calendarAction: {
+        shouldCreate: true,
+        summary,
+        startIso: start.toISOString(),
+        endIso: end.toISOString(),
+        description: prompt.trim(),
+        attendees: emailMatches,
+        withMeet: true,
+      },
+    };
+  }
+
   const looksLikeCompose =
-    Boolean(emailMatch) ||
+    emailMatches.length > 0 ||
     /\b(draft|send|write|compose|reply|email|mail)\b/.test(lower);
 
-  if (looksLikeCompose && (emailMatch || /\b(draft|send|write|compose)\b/.test(lower))) {
-    const to = emailMatch?.[0] ?? "";
+  if (looksLikeCompose && (emailMatches.length > 0 || /\b(draft|send|write|compose)\b/.test(lower))) {
+    const to = emailMatches[0] ?? "";
     const subjectMatch = prompt.match(/(?:subject|about|regarding)\s*[:\-]?\s*["']?([^"'\n.!?]{3,70})/i);
     const subject = subjectMatch?.[1]?.trim() || "Update from Flowstate";
     const body = [
@@ -170,6 +314,16 @@ function buildFallbackReply(prompt: string): AgentGenerationResult {
     };
   }
 
+  if (
+    (lower.includes("meet") || lower.includes("calendar") || lower.includes("agenda") || lower.includes("today")) &&
+    liveContext
+  ) {
+    return {
+      reply: `Here is what I found in your connected Google Workspace:\n${liveContext}`,
+      source: "gws CLI · Live Context",
+    };
+  }
+
   if (lower.includes("email") || lower.includes("inbox") || lower.includes("gmail")) {
     return {
       reply:
@@ -180,8 +334,15 @@ function buildFallbackReply(prompt: string): AgentGenerationResult {
   if (lower.includes("meet") || lower.includes("calendar") || lower.includes("agenda")) {
     return {
       reply:
-        "Your 2:30 PM 1:1 with Maya covers Q4 onboarding metrics, open Zendesk escalations, and next week's sprint lock.",
+        "Your 2:30 PM 1:1 with Maya covers Q4 onboarding metrics and next week's sprint lock. You can also ask me to schedule a Calendar + Meet event or create an instant Meet link.",
       source: "Google Calendar & Meet",
+    };
+  }
+  if (lower.includes("doc") || lower.includes("drive")) {
+    return {
+      reply:
+        "Ask me to create a Google Doc (e.g., 'Create a Google Doc titled Weekly Sync Notes') and I will save it to your Google Docs via gws CLI.",
+      source: "Google Docs & Drive",
     };
   }
   if (lower.includes("revenue") || lower.includes("sheet") || lower.includes("chart")) {
@@ -193,29 +354,51 @@ function buildFallbackReply(prompt: string): AgentGenerationResult {
   }
 
   return {
-    reply: `Processed "${prompt}" across your enabled workspace tools. Ask me to draft or send an email anytime—I will save the draft first before sending.`,
+    reply: `Processed "${prompt}" across your enabled workspace tools. Ask me to draft an email, schedule a Calendar + Meet event, or create a Google Doc anytime.`,
     source: "Workspace Co-Pilot",
   };
 }
 
-/** Generates a chatbot response and optional email draft using Gemini, OpenAI, or fallback. */
+/** Generates a chatbot response and optional Workspace actions using Gemini, OpenAI, Groq, or fallback. */
 export async function generateAgentDraftOrReply(
   prompt: string,
-  allowedTools: string[]
+  allowedTools: string[],
+  liveContext = ""
 ): Promise<AgentGenerationResult> {
   try {
-    const geminiResult = await callGemini(prompt, allowedTools);
+    const geminiResult = await callGemini(prompt, allowedTools, liveContext);
     if (geminiResult) return geminiResult;
   } catch {
-    // Fall through to OpenAI or deterministic fallback.
+    // Fall through to OpenAI, Groq, or deterministic fallback.
   }
 
   try {
-    const openaiResult = await callOpenAI(prompt, allowedTools);
+    const openaiResult = await callOpenAICompatible(
+      "https://api.openai.com/v1/chat/completions",
+      process.env.OPENAI_API_KEY,
+      process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+      prompt,
+      allowedTools,
+      liveContext
+    );
     if (openaiResult) return openaiResult;
+  } catch {
+    // Fall through to Groq or deterministic fallback.
+  }
+
+  try {
+    const groqResult = await callOpenAICompatible(
+      "https://api.groq.com/openai/v1/chat/completions",
+      process.env.GROQ_API_KEY,
+      process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile",
+      prompt,
+      allowedTools,
+      liveContext
+    );
+    if (groqResult) return groqResult;
   } catch {
     // Fall through to deterministic fallback.
   }
 
-  return buildFallbackReply(prompt);
+  return buildFallbackReply(prompt, liveContext);
 }

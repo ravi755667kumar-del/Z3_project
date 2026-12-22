@@ -21,12 +21,26 @@ export class GwsError extends Error {
   }
 }
 
+export interface GwsServiceFlags {
+  gmail: boolean;
+  gmailRead: boolean;
+  calendar: boolean;
+  docs: boolean;
+  drive: boolean;
+  meet: boolean;
+}
+
 export interface GwsAuthStatus {
   installed: boolean;
   authenticated: boolean;
   account?: string;
+  scopes?: string[];
+  services?: GwsServiceFlags;
   message: string;
 }
+
+export const GWS_FULL_LOGIN_COMMAND =
+  "gws auth login --scopes https://www.googleapis.com/auth/gmail.compose,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/documents,https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/meetings.space.created";
 
 export interface GmailDraftInput {
   to: string;
@@ -195,7 +209,22 @@ export function encodeMimeMessage(input: {
   return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
 }
 
-/** Checks whether the gws CLI binary is installed and authenticated with Gmail. */
+function detectServiceFlags(scopes: string[]): GwsServiceFlags {
+  const joined = scopes.join(" ").toLowerCase();
+  return {
+    gmail: joined.includes("gmail.") || joined.includes("mail.google.com"),
+    gmailRead:
+      joined.includes("gmail.readonly") ||
+      joined.includes("gmail.modify") ||
+      joined.includes("mail.google.com"),
+    calendar: joined.includes("auth/calendar"),
+    docs: joined.includes("auth/documents") || joined.includes("auth/drive"),
+    drive: joined.includes("auth/drive"),
+    meet: joined.includes("auth/meetings.") || joined.includes("auth/calendar"),
+  };
+}
+
+/** Checks whether the gws CLI binary is installed and authenticated with Google Workspace. */
 export async function getGwsAuthStatus(): Promise<GwsAuthStatus> {
   try {
     const { stdout } = await execGwsRaw(["auth", "status"]);
@@ -212,9 +241,11 @@ export async function getGwsAuthStatus(): Promise<GwsAuthStatus> {
         email?: string;
         account?: string;
         user?: string;
+        scopes?: string[];
       }>(stdout);
 
       const account = data.email ?? data.account ?? data.user;
+      const scopes = Array.isArray(data.scopes) ? data.scopes : [];
       const hasStoredAuth =
         (typeof data.auth_method === "string" && data.auth_method !== "none") ||
         Boolean(data.encrypted_credentials_exists) ||
@@ -235,11 +266,13 @@ export async function getGwsAuthStatus(): Promise<GwsAuthStatus> {
         installed: true,
         authenticated: isAuthed,
         account,
+        scopes,
+        services: isAuthed ? detectServiceFlags(scopes) : undefined,
         message: isAuthed
           ? `Connected via gws CLI${account ? ` (${account})` : ""}`
           : needsClientSecret
             ? `gws CLI installed — add ${data.client_config || "~/.config/gws/client_secret.json"} and run \`gws auth login\`.`
-            : "gws CLI installed — run `gws auth login` to connect Gmail.",
+            : "gws CLI installed — run `gws auth login` to connect Google Workspace.",
       };
     } catch {
       const lower = stdout.toLowerCase();
@@ -252,7 +285,7 @@ export async function getGwsAuthStatus(): Promise<GwsAuthStatus> {
         authenticated: isAuthed,
         message: isAuthed
           ? "Connected via gws CLI"
-          : "gws CLI installed — run `gws auth login` to connect Gmail.",
+          : "gws CLI installed — run `gws auth login` to connect Google Workspace.",
       };
     }
   } catch (err) {
@@ -443,4 +476,502 @@ export async function listGmailDrafts(maxResults = 6): Promise<{
     }
     return { status, drafts: [] };
   }
+}
+
+export interface RemoteGmailHistoryItem {
+  id: string;
+  threadId?: string;
+  from: string;
+  to: string;
+  subject: string;
+  snippet: string;
+  body: string;
+  date: string;
+  direction: "Sent" | "Received";
+  labelIds: string[];
+}
+
+function formatMessageDate(rawDate: string, internalDate?: string): string {
+  const parsed = rawDate
+    ? new Date(rawDate)
+    : internalDate
+      ? new Date(Number(internalDate))
+      : null;
+  if (!parsed || Number.isNaN(parsed.getTime())) return rawDate || "Recent";
+  return parsed.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+/** Lists recent sent and received Gmail messages via `gws gmail users messages`. */
+export async function listGmailHistory(options?: {
+  maxResults?: number;
+  filter?: "all" | "sent" | "received";
+  q?: string;
+}): Promise<{
+  status: GwsAuthStatus;
+  items: RemoteGmailHistoryItem[];
+  error?: string;
+}> {
+  const status = await getGwsAuthStatus();
+  if (!status.installed || !status.authenticated) {
+    return { status, items: [] };
+  }
+  if (status.services && !status.services.gmailRead) {
+    return {
+      status,
+      items: [],
+      error: `Gmail read scope (gmail.readonly) is not authorized yet. Run: ${GWS_FULL_LOGIN_COMMAND}`,
+    };
+  }
+
+  const maxResults = Math.min(Math.max(options?.maxResults ?? 12, 1), 25);
+  const params: Record<string, unknown> = {
+    userId: getGwsUserId(),
+    maxResults,
+  };
+  if (options?.filter === "sent") {
+    params.labelIds = ["SENT"];
+  } else if (options?.filter === "received") {
+    params.labelIds = ["INBOX"];
+  }
+  if (options?.q?.trim()) {
+    params.q = options.q.trim();
+  }
+
+  try {
+    const listData = await runGwsJson<{
+      messages?: Array<{ id?: string; threadId?: string }>;
+    }>([
+      "gmail",
+      "users",
+      "messages",
+      "list",
+      "--params",
+      JSON.stringify(params),
+    ]);
+
+    const refs = (listData.messages ?? []).filter((m): m is { id: string; threadId?: string } =>
+      Boolean(m.id)
+    );
+    const settled = await Promise.allSettled(
+      refs.slice(0, maxResults).map((ref) =>
+        runGwsJson<{
+          id?: string;
+          threadId?: string;
+          labelIds?: string[];
+          snippet?: string;
+          internalDate?: string;
+          payload?: GmailPayloadPart;
+        }>([
+          "gmail",
+          "users",
+          "messages",
+          "get",
+          "--params",
+          JSON.stringify({ userId: getGwsUserId(), id: ref.id, format: "full" }),
+        ])
+      )
+    );
+
+    const items: RemoteGmailHistoryItem[] = [];
+    for (const res of settled) {
+      if (res.status !== "fulfilled" || !res.value.id) continue;
+      const msg = res.value;
+      const headers = msg.payload?.headers;
+      const labelIds = msg.labelIds ?? [];
+      const body = extractPlainTextBody(msg.payload) || msg.snippet || "";
+      const isSent = labelIds.includes("SENT");
+      items.push({
+        id: msg.id!,
+        threadId: msg.threadId,
+        from: readHeader(headers, "From") || (isSent ? status.account || "Me" : "Unknown sender"),
+        to: readHeader(headers, "To"),
+        subject: readHeader(headers, "Subject") || "(No subject)",
+        snippet: msg.snippet || body.slice(0, 140),
+        body,
+        date: formatMessageDate(readHeader(headers, "Date"), msg.internalDate),
+        direction: isSent ? "Sent" : "Received",
+        labelIds,
+      });
+    }
+
+    return { status, items };
+  } catch (err) {
+    const gwsErr = classifyGwsError(err);
+    if (gwsErr.code === "CLI_NOT_INSTALLED" || gwsErr.code === "NOT_AUTHENTICATED") {
+      return {
+        status: {
+          installed: gwsErr.code !== "CLI_NOT_INSTALLED",
+          authenticated: false,
+          message: gwsErr.message,
+        },
+        items: [],
+        error: gwsErr.message,
+      };
+    }
+    return { status, items: [], error: gwsErr.message };
+  }
+}
+
+export interface RemoteCalendarEvent {
+  id: string;
+  summary: string;
+  description: string;
+  start: string;
+  end: string;
+  meetLink?: string;
+  htmlLink?: string;
+  attendees: string[];
+  status: string;
+}
+
+export interface CreateCalendarEventInput {
+  summary: string;
+  start: string;
+  end: string;
+  description?: string;
+  attendees?: string[];
+  withMeet?: boolean;
+}
+
+export interface RemoteMeetSpace {
+  name: string;
+  meetingUri: string;
+  meetingCode: string;
+}
+
+export interface RemoteMeetConference {
+  name: string;
+  startTime: string;
+  endTime?: string;
+  space?: string;
+}
+
+export interface RemoteGoogleDoc {
+  id: string;
+  name: string;
+  modifiedTime: string;
+  webViewLink: string;
+  content?: string;
+}
+
+/** Lists upcoming Google Calendar events (and any attached Meet links) via `gws`. */
+export async function listCalendarEvents(days = 7): Promise<{
+  status: GwsAuthStatus;
+  events: RemoteCalendarEvent[];
+  error?: string;
+}> {
+  const status = await getGwsAuthStatus();
+  if (!status.installed || !status.authenticated) {
+    return { status, events: [] };
+  }
+  if (status.services && !status.services.calendar) {
+    return {
+      status,
+      events: [],
+      error: `Calendar scope not authorized yet. Run: ${GWS_FULL_LOGIN_COMMAND}`,
+    };
+  }
+
+  try {
+    const now = new Date();
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const endWindow = new Date(startOfDay.getTime() + days * 24 * 60 * 60 * 1000);
+
+    const data = await runGwsJson<{
+      items?: Array<{
+        id?: string;
+        summary?: string;
+        description?: string;
+        status?: string;
+        htmlLink?: string;
+        hangoutLink?: string;
+        start?: { dateTime?: string; date?: string };
+        end?: { dateTime?: string; date?: string };
+        attendees?: Array<{ email?: string }>;
+        conferenceData?: {
+          entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
+        };
+      }>;
+    }>([
+      "calendar",
+      "events",
+      "list",
+      "--params",
+      JSON.stringify({
+        calendarId: "primary",
+        singleEvents: true,
+        orderBy: "startTime",
+        timeMin: startOfDay.toISOString(),
+        timeMax: endWindow.toISOString(),
+        maxResults: 20,
+      }),
+    ]);
+
+    const events: RemoteCalendarEvent[] = (data.items ?? []).map((ev, index) => {
+      const videoEntry = ev.conferenceData?.entryPoints?.find(
+        (ep) => ep.entryPointType === "video" && ep.uri
+      );
+      return {
+        id: ev.id || `cal-${index}`,
+        summary: ev.summary || "(Untitled event)",
+        description: ev.description || "",
+        start: ev.start?.dateTime || ev.start?.date || "",
+        end: ev.end?.dateTime || ev.end?.date || "",
+        meetLink: ev.hangoutLink || videoEntry?.uri,
+        htmlLink: ev.htmlLink,
+        attendees: (ev.attendees ?? [])
+          .map((a) => a.email)
+          .filter((email): email is string => Boolean(email)),
+        status: ev.status || "confirmed",
+      };
+    });
+
+    return { status, events };
+  } catch (err) {
+    const gwsErr = classifyGwsError(err);
+    return { status, events: [], error: gwsErr.message };
+  }
+}
+
+/** Creates a Google Calendar event (optionally with an attached Google Meet link) via `gws calendar +insert`. */
+export async function createCalendarEvent(
+  input: CreateCalendarEventInput
+): Promise<RemoteCalendarEvent> {
+  const args = [
+    "calendar",
+    "+insert",
+    "--summary",
+    input.summary,
+    "--start",
+    input.start,
+    "--end",
+    input.end,
+  ];
+  if (input.description?.trim()) {
+    args.push("--description", input.description.trim());
+  }
+  for (const email of input.attendees ?? []) {
+    const trimmed = email.trim();
+    if (trimmed) {
+      args.push("--attendee", trimmed);
+    }
+  }
+  if (input.withMeet) {
+    args.push("--meet");
+  }
+
+  const data = await runGwsJson<{
+    id?: string;
+    summary?: string;
+    description?: string;
+    status?: string;
+    htmlLink?: string;
+    hangoutLink?: string;
+    start?: { dateTime?: string; date?: string };
+    end?: { dateTime?: string; date?: string };
+    attendees?: Array<{ email?: string }>;
+    conferenceData?: {
+      entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
+    };
+  }>(args);
+
+  const videoEntry = data.conferenceData?.entryPoints?.find(
+    (ep) => ep.entryPointType === "video" && ep.uri
+  );
+
+  return {
+    id: data.id || `cal-${Date.now()}`,
+    summary: data.summary || input.summary,
+    description: data.description || input.description || "",
+    start: data.start?.dateTime || data.start?.date || input.start,
+    end: data.end?.dateTime || data.end?.date || input.end,
+    meetLink: data.hangoutLink || videoEntry?.uri,
+    htmlLink: data.htmlLink,
+    attendees: (data.attendees ?? [])
+      .map((a) => a.email)
+      .filter((email): email is string => Boolean(email)),
+    status: data.status || "confirmed",
+  };
+}
+
+/** Creates an instant Google Meet room link via `gws meet spaces create`. */
+export async function createMeetSpace(): Promise<RemoteMeetSpace> {
+  const data = await runGwsJson<{
+    name?: string;
+    meetingUri?: string;
+    meetingCode?: string;
+  }>(["meet", "spaces", "create", "--json", "{}"]);
+
+  if (!data.meetingUri) {
+    throw new GwsError("COMMAND_FAILED", "gws did not return a Google Meet URL");
+  }
+
+  return {
+    name: data.name || "",
+    meetingUri: data.meetingUri,
+    meetingCode: data.meetingCode || "",
+  };
+}
+
+/** Lists recent Google Meet conference records via `gws meet conferenceRecords list`. */
+export async function listMeetConferences(pageSize = 6): Promise<{
+  conferences: RemoteMeetConference[];
+  error?: string;
+}> {
+  const status = await getGwsAuthStatus();
+  if (!status.installed || !status.authenticated) {
+    return { conferences: [] };
+  }
+  const hasMeetScope = Boolean(
+    status.scopes?.some((s) => s.toLowerCase().includes("auth/meetings."))
+  );
+  if (!hasMeetScope) {
+    return { conferences: [] };
+  }
+
+  try {
+    const data = await runGwsJson<{
+      conferenceRecords?: Array<{
+        name?: string;
+        startTime?: string;
+        endTime?: string;
+        space?: string;
+      }>;
+    }>([
+      "meet",
+      "conferenceRecords",
+      "list",
+      "--params",
+      JSON.stringify({ pageSize }),
+    ]);
+
+    return {
+      conferences: (data.conferenceRecords ?? []).map((item) => ({
+        name: item.name || "",
+        startTime: item.startTime || "",
+        endTime: item.endTime,
+        space: item.space,
+      })),
+    };
+  } catch (err) {
+    const gwsErr = classifyGwsError(err);
+    return { conferences: [], error: gwsErr.message };
+  }
+}
+
+/** Lists recent Google Docs files via `gws drive files list`. */
+export async function listGoogleDocs(pageSize = 12): Promise<{
+  status: GwsAuthStatus;
+  docs: RemoteGoogleDoc[];
+  error?: string;
+}> {
+  const status = await getGwsAuthStatus();
+  if (!status.installed || !status.authenticated) {
+    return { status, docs: [] };
+  }
+  if (status.services && !status.services.drive && !status.services.docs) {
+    return {
+      status,
+      docs: [],
+      error: `Google Docs / Drive scope not authorized yet. Run: ${GWS_FULL_LOGIN_COMMAND}`,
+    };
+  }
+
+  try {
+    const data = await runGwsJson<{
+      files?: Array<{
+        id?: string;
+        name?: string;
+        modifiedTime?: string;
+        webViewLink?: string;
+      }>;
+    }>([
+      "drive",
+      "files",
+      "list",
+      "--params",
+      JSON.stringify({
+        q: "mimeType='application/vnd.google-apps.document' and trashed=false",
+        pageSize,
+        orderBy: "modifiedTime desc",
+        fields: "files(id,name,modifiedTime,webViewLink)",
+      }),
+    ]);
+
+    const docs: RemoteGoogleDoc[] = (data.files ?? [])
+      .filter((f): f is { id: string; name?: string; modifiedTime?: string; webViewLink?: string } => Boolean(f.id))
+      .map((file) => ({
+        id: file.id,
+        name: file.name || "Untitled Document",
+        modifiedTime: file.modifiedTime || "",
+        webViewLink:
+          file.webViewLink || `https://docs.google.com/document/d/${file.id}/edit`,
+      }));
+
+    return { status, docs };
+  } catch (err) {
+    const gwsErr = classifyGwsError(err);
+    return { status, docs: [], error: gwsErr.message };
+  }
+}
+
+/** Creates a Google Doc and optionally appends initial plain text via `gws docs`. */
+export async function createGoogleDoc(input: {
+  title: string;
+  content?: string;
+}): Promise<RemoteGoogleDoc> {
+  const created = await runGwsJson<{
+    documentId?: string;
+    title?: string;
+  }>([
+    "docs",
+    "documents",
+    "create",
+    "--json",
+    JSON.stringify({ title: input.title }),
+  ]);
+
+  if (!created.documentId) {
+    throw new GwsError("COMMAND_FAILED", "gws did not return a Google Doc documentId");
+  }
+
+  if (input.content?.trim()) {
+    await execGwsRaw([
+      "docs",
+      "+write",
+      "--document",
+      created.documentId,
+      "--text",
+      input.content.trim(),
+    ]);
+  }
+
+  return {
+    id: created.documentId,
+    name: created.title || input.title,
+    modifiedTime: new Date().toISOString(),
+    webViewLink: `https://docs.google.com/document/d/${created.documentId}/edit`,
+    content: input.content?.trim() || "",
+  };
+}
+
+/** Appends plain text to an existing Google Doc via `gws docs +write`. */
+export async function appendToGoogleDoc(input: {
+  documentId: string;
+  text: string;
+}): Promise<void> {
+  await execGwsRaw([
+    "docs",
+    "+write",
+    "--document",
+    input.documentId,
+    "--text",
+    input.text,
+  ]);
 }

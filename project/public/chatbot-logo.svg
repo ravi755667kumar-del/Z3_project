@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 120" fill="none" role="img" aria-label="Flowstate AI Chatbot Logo">
+  <defs>
+    <clipPath id="fabBadgeClip">
+      <circle cx="56" cy="60" r="52" />
+    </clipPath>
+  </defs>
+
+  <!-- Frontend theme circular badge (#267D61) -->
+  <circle cx="56" cy="60" r="52" fill="#267D61" />
+
+  <!-- Clipped body & shoulders inside badge -->
+  <g clip-path="url(#fabBadgeClip)">
+    <path
+      d="M31 114C31 94 41.5 85 56 85C70.5 85 81 94 81 114H31Z"
+      fill="#FAFAFB"
+    />
+    <path
+      d="M31 114C31 103 41 96 56 96C71 96 81 103 81 114H31Z"
+      fill="#EDEFF1"
+    />
+    <ellipse cx="56" cy="87.5" rx="14" ry="3.5" fill="#D1D3D5" opacity="0.65" />
+  </g>
+
+  <!-- Antenna stems & tips -->
+  <line x1="25" y1="54" x2="25" y2="33" stroke="#FAFAFB" stroke-width="2.6" stroke-linecap="round" />
+  <circle cx="25" cy="31" r="3.6" fill="#D1D3D5" />
+  <line x1="87" y1="54" x2="87" y2="33" stroke="#FAFAFB" stroke-width="2.6" stroke-linecap="round" />
+  <circle cx="87" cy="31" r="3.6" fill="#D1D3D5" />
+
+  <!-- Ear cups -->
+  <rect x="19" y="54" width="8.5" height="19" rx="4.25" fill="#D1D3D5" />
+  <rect x="84.5" y="54" width="8.5" height="19" rx="4.25" fill="#D1D3D5" />
+
+  <!-- Robot head shell -->
+  <path
+    d="M25 60C25 43.4315 38.8792 30 56 30C73.1208 30 87 43.4315 87 60V74.5C87 81.4036 81.4036 87 74.5 87H37.5C30.5964 87 25 81.4036 25 74.5V60Z"
+    fill="#FAFAFB"
+    stroke="#EDEFF1"
+    stroke-width="2.2"
+  />
+
+  <!-- Dark visor screen -->
+  <path
+    d="M32 60.5C32 47.5213 42.7452 37 56 37C69.2548 37 80 47.5213 80 60.5V71C80 75.9706 75.9706 80 71 80H41C36.0294 80 32 75.9706 32 71V60.5Z"
+    fill="#363849"
+  />
+
+  <!-- Glowing cyan eyes and smile -->
+  <circle cx="46" cy="59" r="3.4" fill="#4CEBE1" />
+  <circle cx="66" cy="59" r="3.4" fill="#4CEBE1" />
+  <path d="M47 66.5H65C64.2 72 60.5 75.2 56 75.2C51.5 75.2 47.8 72 47 66.5Z" fill="#4CEBE1" />
+
+  <!-- "HI!" speech bubble -->
+  <path
+    d="M84.5 54.5L76.5 62.5L91.5 57.5Z"
+    fill="#363849"
+  />
+  <rect x="79" y="34" width="40" height="26" rx="13" fill="#363849" />
+
+  <!-- Crisp vector "HI!" text -->
+  <path
+    d="M89.5 41.5V52.5M97 41.5V52.5M89.5 47H97M102 41.5V52.5M107.2 41.5V48.5"
+    stroke="#FFFFFF"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="107.2" cy="51.7" r="1.35" fill="#FFFFFF" />
+</svg>

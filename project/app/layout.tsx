@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { ChatbotWidget } from "./_components/ChatbotWidget";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -17,6 +16,9 @@ export const metadata: Metadata = {
   title: "Flowstate — AI Agents for Your Workday",
   description:
     "AI agents that connect Gmail, Google Meet, Drive, Sheets, and Calendar, with precision-built automation and data insights.",
+  icons: {
+    icon: "data:,",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -25,10 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        {children}
-        <ChatbotWidget />
-      </body>
+      <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
 }

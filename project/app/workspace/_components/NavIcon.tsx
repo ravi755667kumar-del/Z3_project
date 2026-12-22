@@ -27,6 +27,13 @@ export function NavIcon({ id }: { id: NavItemId }) {
           <path d="M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5" />
         </svg>
       );
+    case "history":
+      return (
+        <svg {...shared}>
+          <circle cx="10" cy="10" r="7" />
+          <path d="M10 6v4l2.8 1.8" />
+        </svg>
+      );
     case "inbox":
       return (
         <svg {...shared}>
