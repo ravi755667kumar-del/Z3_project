@@ -6,7 +6,6 @@ export type NavItemId =
   | "meet"
   | "docs"
   | "drive"
-  | "sheets"
   | "analytics"
   | "integrations"
   | "settings";
@@ -70,13 +69,6 @@ export const workspaceNavItems: WorkspaceNavItem[] = [
     href: "/workspace/drive",
     group: "CONNECTED APPS",
     subtitle: "Organized docs, proposals, and meeting notes",
-  },
-  {
-    id: "sheets",
-    label: "Sheets",
-    href: "/workspace/sheets",
-    group: "CONNECTED APPS",
-    subtitle: "Live metrics and automated spreadsheet syncs",
   },
   {
     id: "analytics",

@@ -30,7 +30,6 @@ const defaultTools = {
   Meet: true,
   Docs: true,
   Drive: true,
-  Sheets: true,
   Analytics: true,
 };
 

@@ -346,14 +346,6 @@ function buildFallbackReply(prompt: string, liveContext: string): AgentGeneratio
       source: "Google Docs & Drive",
     };
   }
-  if (lower.includes("revenue") || lower.includes("sheet") || lower.includes("chart")) {
-    return {
-      reply:
-        "Friday's growth campaign added $11,420 in Product renewals, pushing weekly revenue to $48,290 (+18.6% MoM).",
-      source: "Google Sheets · Analytics",
-    };
-  }
-
   return {
     reply: `Processed "${prompt}" across your enabled workspace tools. Ask me to draft an email, schedule a Calendar + Meet event, or create a Google Doc anytime.`,
     source: "Workspace Co-Pilot",

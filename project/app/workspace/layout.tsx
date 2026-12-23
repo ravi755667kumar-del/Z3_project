@@ -5,7 +5,7 @@ import { WorkspaceShell } from "./_components/WorkspaceShell";
 export const metadata: Metadata = {
   title: "Workspace — Flowstate AI",
   description:
-    "Flowstate AI workspace connecting Overview, AI Agent, Inbox, Calendar, Drive, Sheets, Analytics, Integrations, and Settings.",
+    "Flowstate AI workspace connecting Overview, History, Inbox, Calendar, Meet, Docs, Drive, Analytics, Integrations, and Settings.",
 };
 
 export default function WorkspaceLayout({

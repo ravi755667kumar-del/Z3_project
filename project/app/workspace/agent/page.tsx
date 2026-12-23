@@ -42,7 +42,6 @@ export default function AgentPage() {
     Meet: true,
     Docs: true,
     Drive: true,
-    Sheets: true,
     Analytics: true,
   });
 

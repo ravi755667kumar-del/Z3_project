@@ -31,14 +31,6 @@ const initialTasks: ActivityTask[] = [
     status: "done",
   },
   {
-    id: "t3",
-    app: "sheets",
-    title: "Weekly report is ready",
-    detail: "Synced Q4 revenue numbers ($48,290) and refreshed chart summaries",
-    time: "9:28 AM",
-    status: "done",
-  },
-  {
     id: "t4",
     app: "meet",
     title: "Meeting notes packaged",
@@ -82,7 +74,7 @@ export default function WorkspaceOverviewPage() {
             Good morning, Alex — your day is in flow.
           </h2>
           <p className="mt-1 text-sm text-[#565b59]">
-            Flowstate cleared routine busywork across Gmail, Calendar, Meet, Docs, Drive, and Sheets.
+            Flowstate cleared routine busywork across Gmail, Calendar, Meet, Docs, and Drive.
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -181,18 +173,17 @@ export default function WorkspaceOverviewPage() {
           <article className="ws-card">
             <span className="ws-kicker">AGENT INSIGHT</span>
             <h3 className="mt-1 text-base font-bold text-[#0a0a0a]">
-              Revenue is trending up (+18.6%)
+              Live Workspace Activity
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-[#565b59]">
-              Friday&apos;s campaign drove your biggest lift this week ($48,290 total). Sheets &amp;
-              Matplotlib charts are refreshed.
+              Track real interactions, AI rewrites, meetings booked, Meet rooms, and Docs created from Supabase history.
             </p>
             <div className="mt-4 flex items-center justify-between rounded-xl border border-[#dce8e3] bg-[#f4f8f6] p-3">
               <div>
                 <span className="text-[11px] font-semibold text-[#267d61]">
-                  WEEKLY PERFORMANCE
+                  USAGE ANALYTICS
                 </span>
-                <div className="text-lg font-bold text-[#0a0a0a]">$48,290</div>
+                <div className="text-sm font-bold text-[#0a0a0a]">Live Tool Stats</div>
               </div>
               <Link href="/workspace/analytics" className="ws-btn-teal !min-h-[32px] !px-3 !text-xs">
                 Explore Charts →
@@ -217,7 +208,6 @@ export default function WorkspaceOverviewPage() {
                 { kind: "meet", name: "Google Meet", href: "/workspace/meet", note: "Instant rooms & calls" },
                 { kind: "docs", name: "Google Docs", href: "/workspace/docs", note: "Live notes & briefs" },
                 { kind: "drive", name: "Google Drive", href: "/workspace/drive", note: "Synced 2m ago" },
-                { kind: "sheets", name: "Google Sheets", href: "/workspace/sheets", note: "3 live reports" },
               ].map((app) => (
                 <Link
                   key={app.kind}

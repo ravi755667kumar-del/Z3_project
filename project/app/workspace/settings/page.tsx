@@ -53,7 +53,7 @@ export default function SettingsPage() {
           <span className="ws-kicker">AGENT AUTONOMY</span>
           <h2 className="mt-1 text-lg font-bold text-[#0a0a0a]">Approval &amp; Execution Mode</h2>
           <p className="mt-1 text-xs text-[#565b59]">
-            Control how Flowstate executes actions via gws CLI across Gmail, Calendar, Drive, and Sheets.
+            Control how Flowstate executes actions via gws CLI across Gmail, Calendar, Meet, Docs, and Drive.
           </p>
         </div>
 
@@ -67,7 +67,7 @@ export default function SettingsPage() {
             {
               id: "balanced" as const,
               title: "Balanced Flow",
-              desc: "Auto-sync notes & sheets; ask on external emails.",
+              desc: "Auto-sync notes & docs; ask on external emails.",
             },
             {
               id: "auto" as const,

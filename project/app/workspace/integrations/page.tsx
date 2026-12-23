@@ -61,13 +61,6 @@ const initialIntegrations: IntegrationItem[] = [
     connected: false,
     googleKind: "drive",
   },
-  {
-    id: "sheets",
-    name: "Google Sheets",
-    description: "Keep weekly performance and KPI spreadsheets continuously synced.",
-    connected: false,
-    googleKind: "sheets",
-  },
 ];
 
 function isServiceAuthorized(

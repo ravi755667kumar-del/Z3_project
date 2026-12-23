@@ -62,13 +62,6 @@ export function NavIcon({ id }: { id: NavItemId }) {
           <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h3.6l1.8 2H15.5A1.5 1.5 0 0 1 17 7.5v7A1.5 1.5 0 0 1 15.5 16h-11A1.5 1.5 0 0 1 3 14.5z" />
         </svg>
       );
-    case "sheets":
-      return (
-        <svg {...shared}>
-          <rect x="3.5" y="3" width="13" height="14" rx="2" />
-          <path d="M3.5 8h13M3.5 12.5h13M9 8v9" />
-        </svg>
-      );
     case "analytics":
       return (
         <svg {...shared}>
