@@ -83,7 +83,7 @@ export const workspaceNavItems: WorkspaceNavItem[] = [
     label: "Analytics",
     href: "/workspace/analytics",
     group: "SYSTEM",
-    subtitle: "Matplotlib & Seaborn insights across your business",
+    subtitle: "Live interaction counts and tool usage insights",
   },
   {
     id: "integrations",

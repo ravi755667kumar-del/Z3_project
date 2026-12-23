@@ -35,6 +35,7 @@ export interface AgentGenerationResult {
 }
 
 const EMAIL_ADDRESS_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 
 function buildSystemInstruction(nowIso: string): string {
   return `You are Flowstate Co-Pilot inside a Google Workspace dashboard connected via the gws CLI.
@@ -390,7 +391,7 @@ export async function generateAgentDraftOrReply(
     const groqResult = await callOpenAICompatible(
       "https://api.groq.com/openai/v1/chat/completions",
       process.env.GROQ_API_KEY,
-      process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile",
+      process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
       prompt,
       allowedTools,
       liveContext
@@ -401,4 +402,203 @@ export async function generateAgentDraftOrReply(
   }
 
   return buildFallbackReply(prompt, liveContext);
+}
+
+export type EmailRewriteAction = "fix-grammar" | "enhance";
+
+export interface EmailRewriteInput {
+  text: string;
+  action: EmailRewriteAction;
+  subject?: string;
+}
+
+export interface EmailRewriteResult {
+  text: string;
+  provider: string;
+}
+
+function buildRewriteInstruction(action: EmailRewriteAction): string {
+  if (action === "fix-grammar") {
+    return "Fix Grammar: Correct spelling, grammar, punctuation, missing spaces, and joined words. Separate incorrectly attached sentences and arrange them into proper, readable sentences while preserving the original meaning.";
+  }
+  return "Enhance with AI: Do everything in Fix Grammar, plus improve vocabulary, sentence structure, clarity, flow, and professionalism.";
+}
+
+function cleanRewriteOutput(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```(?:text|email)?\s*/i, "")
+    .replace(/```$/i, "")
+    .replace(/^"([\s\S]*)"$/, "$1")
+    .trim();
+}
+
+async function callGeminiText(systemPrompt: string, userPrompt: string): Promise<string | null> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+    }),
+  });
+
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const out = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  return out ? cleanRewriteOutput(out) : null;
+}
+
+async function callOpenAICompatibleText(
+  endpoint: string,
+  apiKey: string | undefined,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string | null> {
+  const trimmedKey = apiKey?.trim();
+  if (!trimmedKey) return null;
+
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${trimmedKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+    }),
+  });
+
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const out = json.choices?.[0]?.message?.content ?? "";
+  return out ? cleanRewriteOutput(out) : null;
+}
+
+function fixBasicGrammar(text: string): string {
+  let out = text.trim();
+  // Separate missing spaces after punctuation and camel-joined sentence boundaries.
+  out = out
+    .replace(/([.,!?;:])([A-Za-z])/g, "$1 $2")
+    .replace(/([a-z])([A-Z])/g, "$1 $2");
+
+  const replacements: Array<[RegExp, string]> = [
+    [/\bteh\b/gi, "the"],
+    [/\brecieve\b/gi, "receive"],
+    [/\bseperate\b/gi, "separate"],
+    [/\boccured\b/gi, "occurred"],
+    [/\bthankyou\b/gi, "thank you"],
+    [/\bpleaselet\b/gi, "please let"],
+    [/\bletme\b/gi, "let me"],
+    [/\bihope\b/gi, "I hope"],
+    [/\biam\b/gi, "I am"],
+    [/\bwantto\b/gi, "want to"],
+    [/\bim\b/gi, "I'm"],
+    [/\bdont\b/gi, "don't"],
+    [/\bcant\b/gi, "can't"],
+    [/\bwont\b/gi, "won't"],
+    [/\bi\b/g, "I"],
+    [/[ \t]{2,}/g, " "],
+  ];
+  for (const [pattern, replacement] of replacements) {
+    out = out.replace(pattern, replacement);
+  }
+  out = out
+    .split(/\n{2,}/)
+    .map((para) => {
+      let clean = para.replace(/\s*\n\s*/g, " ").replace(/[ \t]{2,}/g, " ").trim();
+      clean = clean.replace(
+        /(^|[.!?]\s+)([a-z])/g,
+        (_, p1: string, p2: string) => p1 + p2.toUpperCase()
+      );
+      if (clean && !/[.!?]$/.test(clean)) clean += ".";
+      return clean;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+
+  return out;
+}
+
+function fallbackRewriteEmail({ text, action }: EmailRewriteInput): string {
+  const base = text.trim();
+  if (!base) return "";
+
+  if (action === "fix-grammar") {
+    return fixBasicGrammar(base);
+  }
+
+  return fixBasicGrammar(base)
+    .replace(/\bhey\b/gi, "Hello")
+    .replace(/\bhi\b/gi, "Hello")
+    .replace(/\bthanks a lot\b/gi, "Thank you very much")
+    .replace(/\bthanks\b/gi, "Thank you")
+    .replace(/\bpls\b|\bplz\b/gi, "please")
+    .replace(/\bur\b/gi, "your")
+    .replace(/\basap\b/gi, "at your earliest convenience")
+    .replace(/\bget back to me\b/gi, "share your thoughts")
+    .replace(/\blet me know\b/gi, "please let me know");
+}
+
+/** Rewrites an email draft using Gemini, OpenAI, Groq, or a deterministic fallback. */
+export async function rewriteEmailDraft(
+  input: EmailRewriteInput
+): Promise<EmailRewriteResult> {
+  const systemPrompt =
+    "You are an AI email writing assistant. Always base your output directly on the user's original sentences, correcting spelling and enhancing phrasing without changing their meaning. Always return properly spaced, readable paragraphs. Never invent facts or add unrelated filler. Return only the improved email — no subject line, no quotes, no markdown fences, and no explanation.";
+  const userPrompt = `Instruction: ${buildRewriteInstruction(input.action)}${
+    input.subject ? `\nSubject (for context only): ${input.subject}` : ""
+  }\n\nEmail body:\n${input.text}`;
+
+  try {
+    const gemini = await callGeminiText(systemPrompt, userPrompt);
+    if (gemini) return { text: gemini, provider: "Gemini" };
+  } catch {
+    // Fall through to OpenAI, Groq, or deterministic fallback.
+  }
+
+  try {
+    const openai = await callOpenAICompatibleText(
+      "https://api.openai.com/v1/chat/completions",
+      process.env.OPENAI_API_KEY,
+      process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+      systemPrompt,
+      userPrompt
+    );
+    if (openai) return { text: openai, provider: "OpenAI" };
+  } catch {
+    // Fall through to Groq or deterministic fallback.
+  }
+
+  try {
+    const groq = await callOpenAICompatibleText(
+      "https://api.groq.com/openai/v1/chat/completions",
+      process.env.GROQ_API_KEY,
+      process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
+      systemPrompt,
+      userPrompt
+    );
+    if (groq) return { text: groq, provider: "Groq" };
+  } catch {
+    // Fall through to deterministic fallback.
+  }
+
+  return { text: fallbackRewriteEmail(input), provider: "Local Helper" };
 }

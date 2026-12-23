@@ -303,6 +303,18 @@ export async function POST(request: Request) {
 
   // Handle general replies (no email draft).
   if (!generated.emailDraft?.shouldSave) {
+    await recordActivityHistory({
+      service: "agent",
+      action: "Chatbot Prompt",
+      title: prompt.slice(0, 80),
+      detail: generated.reply.slice(0, 160),
+      status: "replied",
+      metadata: {
+        source: generated.source,
+        via: "chatbot",
+        tools: allowedTools,
+      },
+    });
     return NextResponse.json({
       reply: generated.reply,
       source: generated.source,
