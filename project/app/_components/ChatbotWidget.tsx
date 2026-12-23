@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
-import { ChatbotIcon, GwsStatusInfo } from "./chatbot-shared";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { ChatbotIcon, GwsStatusInfo, TypingDots } from "./chatbot-shared";
 
 interface WidgetMessage {
   id: string;
@@ -41,6 +41,7 @@ export function ChatbotWidget() {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [gwsStatus, setGwsStatus] = useState<GwsStatusInfo | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +64,12 @@ export function ChatbotWidget() {
     window.addEventListener("flowstate:open-chatbot", onOpenChatbot);
     return () => window.removeEventListener("flowstate:open-chatbot", onOpenChatbot);
   }, []);
+
+  useEffect(() => {
+    if (open) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, submitting, open]);
 
   // Show only inside /workspace; /workspace/agent already has the full chatbot view.
   if (!pathname?.startsWith("/workspace") || pathname === "/workspace/agent") {
@@ -233,6 +240,14 @@ export function ChatbotWidget() {
                 </div>
               </div>
             ))}
+            {submitting && (
+              <div className="flex justify-start">
+                <div className="rounded-2xl border border-[#dce8e3] bg-[#f4f8f6] px-4 py-3">
+                  <TypingDots />
+                </div>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
           </div>
 
           <form
@@ -266,13 +281,13 @@ export function ChatbotWidget() {
         className={`group relative flex items-center justify-center rounded-full transition hover:scale-105 ${
           open
             ? "h-12 w-12 bg-[#0a0a0a] text-white shadow-[0_10px_28px_rgba(10,10,10,0.28)]"
-            : "h-16 w-16 bg-transparent"
+            : "h-[88px] w-[88px] bg-transparent"
         }`}
       >
         {open ? (
           <span className="text-lg font-bold leading-none">✕</span>
         ) : (
-          <ChatbotIcon className="h-16 w-16 drop-shadow-[0_10px_22px_rgba(10,10,10,0.22)]" />
+          <ChatbotIcon className="h-[88px] w-[88px] drop-shadow-[0_12px_24px_rgba(10,10,10,0.24)]" />
         )}
       </button>
     </div>

@@ -22,3 +22,14 @@ export function ChatbotIcon({ className = "h-8 w-8" }: { className?: string }) {
     />
   );
 }
+
+/** Renders the animated three-dot typing indicator shown while the chatbot responds. */
+export function TypingDots() {
+  return (
+    <span className="typing-dots" role="status" aria-label="Flowstate AI is typing">
+      <span className="typing-dot" />
+      <span className="typing-dot" />
+      <span className="typing-dot" />
+    </span>
+  );
+}

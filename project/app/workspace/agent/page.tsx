@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
-import { GwsStatusInfo } from "../../_components/chatbot-shared";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { GwsStatusInfo, TypingDots } from "../../_components/chatbot-shared";
 
 interface ChatMessage {
   id: string;
@@ -35,6 +35,7 @@ export default function AgentPage() {
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [gwsStatus, setGwsStatus] = useState<GwsStatusInfo | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const [tools, setTools] = useState({
     Gmail: true,
     Calendar: true,
@@ -60,6 +61,10 @@ export default function AgentPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, submitting]);
 
   async function sendPrompt(text: string) {
     const trimmed = text.trim();
@@ -199,6 +204,14 @@ export default function AgentPage() {
                 </div>
               </div>
             ))}
+            {submitting && (
+              <div className="flex justify-start">
+                <div className="rounded-2xl border border-[#dce8e3] bg-[#f4f8f6] px-4 py-3.5">
+                  <TypingDots />
+                </div>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
           </div>
         </div>
 
