@@ -21,12 +21,6 @@ export function NavIcon({ id }: { id: NavItemId }) {
           <rect x="11" y="11" width="6" height="6" rx="1.5" />
         </svg>
       );
-    case "agent":
-      return (
-        <svg {...shared}>
-          <path d="M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5" />
-        </svg>
-      );
     case "history":
       return (
         <svg {...shared}>
@@ -46,6 +40,20 @@ export function NavIcon({ id }: { id: NavItemId }) {
         <svg {...shared}>
           <rect x="3" y="4" width="14" height="13" rx="2" />
           <path d="M6.5 2.5v3M13.5 2.5v3M3 8.5h14" />
+        </svg>
+      );
+    case "meet":
+      return (
+        <svg {...shared}>
+          <rect x="2.5" y="5.5" width="10.5" height="9" rx="2" />
+          <path d="m13 8.5 4.5-2.5v8L13 11.5" />
+        </svg>
+      );
+    case "docs":
+      return (
+        <svg {...shared}>
+          <path d="M5 2.75h6.5L15 6.25v10A1.5 1.5 0 0 1 13.5 17.75h-8.5A1.5 1.5 0 0 1 3.5 16.25v-12A1.5 1.5 0 0 1 5 2.75Z" />
+          <path d="M6.5 9.5h7M6.5 12.5h7M6.5 15h4.5" />
         </svg>
       );
     case "drive":

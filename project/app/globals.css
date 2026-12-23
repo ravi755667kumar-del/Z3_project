@@ -1157,8 +1157,8 @@ button:focus-visible {
 
 .workspace-app-list {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 12px;
 }
 
 .workspace-app {
@@ -1646,9 +1646,6 @@ button:focus-visible {
   .workspace-app-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 16px;
-  }
-  .workspace-app:last-child {
-    grid-column: span 2;
   }
   .legacy-analytics {
     grid-template-columns: 1fr;

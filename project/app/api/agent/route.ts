@@ -88,9 +88,9 @@ export async function POST(request: Request) {
 
   // Handle Google Docs creation action.
   if (generated.docAction?.shouldCreate) {
-    if (tools.Drive === false) {
+    if (tools.Docs === false || tools.Drive === false) {
       return NextResponse.json({
-        reply: "Drive / Docs tool access is paused. Enable Drive to create a Google Doc.",
+        reply: "Docs / Drive tool access is paused. Enable Docs and Drive to create a Google Doc.",
         source: "Tool Access Guard",
         savedDraft: null,
         gwsStatus,
@@ -153,9 +153,9 @@ export async function POST(request: Request) {
 
   // Handle standalone Google Meet space creation.
   if (generated.meetAction?.shouldCreate) {
-    if (tools.Calendar === false) {
+    if (tools.Meet === false || tools.Calendar === false) {
       return NextResponse.json({
-        reply: "Calendar / Meet tool access is paused. Enable Calendar to create a Meet link.",
+        reply: "Meet / Calendar tool access is paused. Enable Meet and Calendar to create a Meet link.",
         source: "Tool Access Guard",
         savedDraft: null,
         gwsStatus,

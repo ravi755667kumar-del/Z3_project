@@ -22,8 +22,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   }, [mobileOpen]);
 
   const currentItem =
-    workspaceNavItems.find((item) => item.href === pathname) ??
-    workspaceNavItems[0];
+    pathname === "/workspace/agent"
+      ? {
+          label: "AI Agent",
+          subtitle: "Ask questions or delegate multi-app tasks",
+        }
+      : (workspaceNavItems.find((item) => item.href === pathname) ??
+          workspaceNavItems[0]);
 
   return (
     <div className={`ws-shell${collapsed ? " is-collapsed" : ""}`}>
@@ -145,15 +150,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               <h1>{currentItem.label}</h1>
               <p>{currentItem.subtitle}</p>
             </div>
-          </div>
-
-          <div className="ws-topbar-actions">
-            <Link href="/workspace/agent" className="ws-topbar-primary">
-              <span>✳</span> Ask AI Agent
-            </Link>
-            <Link href="/" className="ws-topbar-secondary">
-              Home
-            </Link>
           </div>
         </header>
 

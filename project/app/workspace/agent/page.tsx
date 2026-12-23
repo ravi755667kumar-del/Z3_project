@@ -38,6 +38,8 @@ export default function AgentPage() {
   const [tools, setTools] = useState({
     Gmail: true,
     Calendar: true,
+    Meet: true,
+    Docs: true,
     Drive: true,
     Sheets: true,
     Analytics: true,
@@ -140,9 +142,11 @@ export default function AgentPage() {
               <div>
                 <h2 className="text-sm font-bold text-[#0a0a0a]">Flowstate Co-Pilot</h2>
                 <p className="text-xs text-[#565b59]">
-                  {gwsStatus
-                    ? gwsStatus.message
-                    : "Connected to your workspace via gws CLI"}
+                  {gwsConnected
+                    ? "Connected to your workspace via gws CLI"
+                    : gwsStatus
+                      ? gwsStatus.message
+                      : "Connected to your workspace via gws CLI"}
                 </p>
               </div>
             </div>

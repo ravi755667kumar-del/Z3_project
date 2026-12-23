@@ -82,13 +82,17 @@ export default function WorkspaceOverviewPage() {
             Good morning, Alex — your day is in flow.
           </h2>
           <p className="mt-1 text-sm text-[#565b59]">
-            Flowstate cleared routine busywork across Gmail, Meet, Drive, Sheets, and Calendar.
+            Flowstate cleared routine busywork across Gmail, Calendar, Meet, Docs, Drive, and Sheets.
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <Link href="/workspace/agent" className="ws-btn-teal">
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("flowstate:open-chatbot"))}
+            className="ws-btn-teal"
+          >
             <span>✳</span> Open AI Agent
-          </Link>
+          </button>
           <Link href="/workspace/analytics" className="ws-btn-outline">
             View Insights ↗
           </Link>
@@ -210,6 +214,8 @@ export default function WorkspaceOverviewPage() {
               {[
                 { kind: "gmail", name: "Gmail", href: "/workspace/inbox", note: "4 threads triaged" },
                 { kind: "calendar", name: "Google Calendar", href: "/workspace/calendar", note: "6 events today" },
+                { kind: "meet", name: "Google Meet", href: "/workspace/meet", note: "Instant rooms & calls" },
+                { kind: "docs", name: "Google Docs", href: "/workspace/docs", note: "Live notes & briefs" },
                 { kind: "drive", name: "Google Drive", href: "/workspace/drive", note: "Synced 2m ago" },
                 { kind: "sheets", name: "Google Sheets", href: "/workspace/sheets", note: "3 live reports" },
               ].map((app) => (

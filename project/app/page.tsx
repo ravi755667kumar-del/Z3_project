@@ -87,6 +87,7 @@ const connections = [
 const workspaceApps = [
   { name: "Gmail", detail: "Email, handled", kind: "gmail" },
   { name: "Google Meet", detail: "Meetings, in sync", kind: "meet" },
+  { name: "Google Docs", detail: "Notes, drafted", kind: "docs" },
   { name: "Google Drive", detail: "Files, organized", kind: "drive" },
   { name: "Google Sheets", detail: "Data, on autopilot", kind: "sheets" },
   { name: "Google Calendar", detail: "Time, taken care of", kind: "calendar" },

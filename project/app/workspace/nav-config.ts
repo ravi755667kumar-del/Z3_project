@@ -1,9 +1,10 @@
 export type NavItemId =
   | "overview"
-  | "agent"
   | "history"
   | "inbox"
   | "calendar"
+  | "meet"
+  | "docs"
   | "drive"
   | "sheets"
   | "analytics"
@@ -28,13 +29,6 @@ export const workspaceNavItems: WorkspaceNavItem[] = [
     subtitle: "Your daily flow, summarized and synced",
   },
   {
-    id: "agent",
-    label: "AI Agent",
-    href: "/workspace/agent",
-    group: "WORKSPACE",
-    subtitle: "Ask questions or delegate multi-app tasks",
-  },
-  {
     id: "history",
     label: "History",
     href: "/workspace/history",
@@ -55,6 +49,20 @@ export const workspaceNavItems: WorkspaceNavItem[] = [
     href: "/workspace/calendar",
     group: "CONNECTED APPS",
     subtitle: "Google Calendar & Meet schedule optimization",
+  },
+  {
+    id: "meet",
+    label: "Google Meet",
+    href: "/workspace/meet",
+    group: "CONNECTED APPS",
+    subtitle: "Instant Google Meet rooms, links, and call history",
+  },
+  {
+    id: "docs",
+    label: "Google Docs",
+    href: "/workspace/docs",
+    group: "CONNECTED APPS",
+    subtitle: "Create, sync, and append notes in Google Docs",
   },
   {
     id: "drive",
@@ -82,7 +90,7 @@ export const workspaceNavItems: WorkspaceNavItem[] = [
     label: "Integrations",
     href: "/workspace/integrations",
     group: "SYSTEM",
-    subtitle: "Manage Google Workspace & business app connections",
+    subtitle: "Manage Google Workspace app connections via gws CLI",
   },
   {
     id: "settings",

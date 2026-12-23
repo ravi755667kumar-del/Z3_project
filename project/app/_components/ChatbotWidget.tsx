@@ -27,6 +27,8 @@ const initialWidgetMessages: WidgetMessage[] = [
 const defaultTools = {
   Gmail: true,
   Calendar: true,
+  Meet: true,
+  Docs: true,
   Drive: true,
   Sheets: true,
   Analytics: true,
@@ -54,6 +56,12 @@ export function ChatbotWidget() {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const onOpenChatbot = () => setOpen(true);
+    window.addEventListener("flowstate:open-chatbot", onOpenChatbot);
+    return () => window.removeEventListener("flowstate:open-chatbot", onOpenChatbot);
   }, []);
 
   // Show only inside /workspace; /workspace/agent already has the full chatbot view.
@@ -156,9 +164,7 @@ export function ChatbotWidget() {
                       gwsReady ? "bg-[#267d61]" : "bg-[#6e7471]"
                     }`}
                   />
-                  {gwsReady
-                    ? `gws CLI (${gwsStatus?.account || "Connected"})`
-                    : "gws CLI"}
+                  {gwsReady ? "gws CLI Connected" : "gws CLI"}
                 </p>
               </div>
             </div>
