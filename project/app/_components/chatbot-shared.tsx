@@ -9,15 +9,16 @@ export interface GwsStatusInfo {
   message: string;
 }
 
-/** Renders the vector SVG chatbot logo created from the user's FAB artwork. */
+/** Renders the optimized WebP chatbot logo for the floating FAB button. */
 export function ChatbotIcon({ className = "h-8 w-8" }: { className?: string }) {
   return (
     <Image
-      src="/chatbot-logo.svg"
+      src="/chatbot-logo.webp"
       alt=""
-      width={124}
-      height={120}
-      unoptimized
+      width={186}
+      height={180}
+      sizes="88px"
+      loading="eager"
       className={`object-contain select-none ${className}`}
     />
   );

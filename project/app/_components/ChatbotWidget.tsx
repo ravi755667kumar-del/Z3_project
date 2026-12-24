@@ -36,6 +36,7 @@ const defaultTools = {
 export function ChatbotWidget() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [enlarged, setEnlarged] = useState(false);
   const [messages, setMessages] = useState<WidgetMessage[]>(initialWidgetMessages);
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -155,7 +156,11 @@ export function ChatbotWidget() {
       {open && (
         <section
           aria-label="Flowstate AI Chatbot"
-          className="flex h-[min(540px,calc(100vh-110px))] w-[min(395px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-[#dce8e3] bg-white shadow-[0_18px_45px_rgba(10,10,10,0.16)]"
+          className={`flex flex-col overflow-hidden rounded-2xl border border-[#dce8e3] bg-white shadow-[0_18px_45px_rgba(10,10,10,0.16)] transition-all duration-200 ${
+            enlarged
+              ? "h-[calc(100vh-100px)] w-[min(780px,calc(100vw-32px))]"
+              : "h-[min(540px,calc(100vh-110px))] w-[min(395px,calc(100vw-24px))]"
+          }`}
         >
           <header className="flex items-center justify-between gap-2 border-b border-[#eceeed] bg-[#f4f8f6] px-4 py-3">
             <div className="flex items-center gap-2.5">
@@ -176,16 +181,21 @@ export function ChatbotWidget() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <Link
-                href="/workspace/agent"
-                onClick={() => setOpen(false)}
-                className="rounded-md border border-[#d5dbd8] bg-white px-2 py-1 text-[11px] font-semibold text-[#0a0a0a] transition hover:border-[#267d61] hover:text-[#267d61]"
-              >
-                Full ↗
-              </Link>
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={() => setEnlarged((prev) => !prev)}
+                aria-label={enlarged ? "Restore chatbot size" : "Enlarge chatbot"}
+                aria-pressed={enlarged}
+                className="rounded-md border border-[#d5dbd8] bg-white px-2 py-1 text-[11px] font-semibold text-[#0a0a0a] transition hover:border-[#267d61] hover:text-[#267d61]"
+              >
+                {enlarged ? "Restore ⤡" : "Enlarge ⤢"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setEnlarged(false);
+                }}
                 aria-label="Close AI Chatbot"
                 className="flex h-7 w-7 items-center justify-center rounded-md border border-[#d5dbd8] bg-white text-xs font-bold text-[#0a0a0a] transition hover:border-[#0a0a0a]"
               >
@@ -274,7 +284,10 @@ export function ChatbotWidget() {
 
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (open) setEnlarged(false);
+          setOpen((prev) => !prev);
+        }}
         aria-label={open ? "Close AI Chatbot" : "Open AI Chatbot"}
         aria-expanded={open}
         className={`group relative flex items-center justify-center rounded-full transition hover:scale-105 ${

@@ -145,11 +145,13 @@ function parseStructuredJson(text: string): AgentGenerationResult | null {
   }
 }
 
-async function callGemini(
-  prompt: string,
-  allowedTools: string[],
-  liveContext: string
-): Promise<AgentGenerationResult | null> {
+const AI_FETCH_TIMEOUT_MS = 15000;
+
+async function callGeminiRaw(
+  systemPrompt: string,
+  userPrompt: string,
+  jsonMode: boolean
+): Promise<string | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
@@ -161,23 +163,11 @@ async function callGemini(
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(AI_FETCH_TIMEOUT_MS),
     body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: buildSystemInstruction(new Date().toISOString()) }],
-      },
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: "application/json",
-      },
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      ...(jsonMode ? { generationConfig: { responseMimeType: "application/json" } } : {}),
     }),
   });
 
@@ -185,18 +175,17 @@ async function callGemini(
   const json = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  return parseStructuredJson(text);
+  return json.candidates?.[0]?.content?.parts?.[0]?.text ?? null;
 }
 
-async function callOpenAICompatible(
+async function callOpenAICompatibleRaw(
   endpoint: string,
   apiKey: string | undefined,
   model: string,
-  prompt: string,
-  allowedTools: string[],
-  liveContext: string
-): Promise<AgentGenerationResult | null> {
+  systemPrompt: string,
+  userPrompt: string,
+  jsonMode: boolean
+): Promise<string | null> {
   const trimmedKey = apiKey?.trim();
   if (!trimmedKey) return null;
 
@@ -206,15 +195,13 @@ async function callOpenAICompatible(
       "Content-Type": "application/json",
       Authorization: `Bearer ${trimmedKey}`,
     },
+    signal: AbortSignal.timeout(AI_FETCH_TIMEOUT_MS),
     body: JSON.stringify({
       model,
-      response_format: { type: "json_object" },
+      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
       messages: [
-        { role: "system", content: buildSystemInstruction(new Date().toISOString()) },
-        {
-          role: "user",
-          content: `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
-        },
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
       ],
     }),
   });
@@ -223,8 +210,54 @@ async function callOpenAICompatible(
   const json = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
-  const text = json.choices?.[0]?.message?.content ?? "";
-  return parseStructuredJson(text);
+  return json.choices?.[0]?.message?.content ?? null;
+}
+
+async function callAIProviders(
+  systemPrompt: string,
+  userPrompt: string,
+  jsonMode: boolean
+): Promise<{ text: string; provider: string } | null> {
+  const providers: Array<{ name: string; run: () => Promise<string | null> }> = [
+    {
+      name: "Gemini",
+      run: () => callGeminiRaw(systemPrompt, userPrompt, jsonMode),
+    },
+    {
+      name: "OpenAI",
+      run: () =>
+        callOpenAICompatibleRaw(
+          "https://api.openai.com/v1/chat/completions",
+          process.env.OPENAI_API_KEY,
+          process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+          systemPrompt,
+          userPrompt,
+          jsonMode
+        ),
+    },
+    {
+      name: "Groq",
+      run: () =>
+        callOpenAICompatibleRaw(
+          "https://api.groq.com/openai/v1/chat/completions",
+          process.env.GROQ_API_KEY,
+          process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
+          systemPrompt,
+          userPrompt,
+          jsonMode
+        ),
+    },
+  ];
+
+  for (const provider of providers) {
+    try {
+      const text = await provider.run();
+      if (text?.trim()) return { text, provider: provider.name };
+    } catch {
+      // Fall through to next configured provider or deterministic fallback.
+    }
+  }
+  return null;
 }
 
 function buildFallbackReply(prompt: string, liveContext: string): AgentGenerationResult {
@@ -358,39 +391,14 @@ export async function generateAgentDraftOrReply(
   allowedTools: string[],
   liveContext = ""
 ): Promise<AgentGenerationResult> {
-  try {
-    const geminiResult = await callGemini(prompt, allowedTools, liveContext);
-    if (geminiResult) return geminiResult;
-  } catch {
-    // Fall through to OpenAI, Groq, or deterministic fallback.
-  }
-
-  try {
-    const openaiResult = await callOpenAICompatible(
-      "https://api.openai.com/v1/chat/completions",
-      process.env.OPENAI_API_KEY,
-      process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
-      prompt,
-      allowedTools,
-      liveContext
-    );
-    if (openaiResult) return openaiResult;
-  } catch {
-    // Fall through to Groq or deterministic fallback.
-  }
-
-  try {
-    const groqResult = await callOpenAICompatible(
-      "https://api.groq.com/openai/v1/chat/completions",
-      process.env.GROQ_API_KEY,
-      process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
-      prompt,
-      allowedTools,
-      liveContext
-    );
-    if (groqResult) return groqResult;
-  } catch {
-    // Fall through to deterministic fallback.
+  const result = await callAIProviders(
+    buildSystemInstruction(new Date().toISOString()),
+    `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
+    true
+  );
+  if (result) {
+    const parsed = parseStructuredJson(result.text);
+    if (parsed) return parsed;
   }
 
   return buildFallbackReply(prompt, liveContext);
@@ -423,65 +431,6 @@ function cleanRewriteOutput(raw: string): string {
     .replace(/```$/i, "")
     .replace(/^"([\s\S]*)"$/, "$1")
     .trim();
-}
-
-async function callGeminiText(systemPrompt: string, userPrompt: string): Promise<string | null> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-    }),
-  });
-
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const out = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  return out ? cleanRewriteOutput(out) : null;
-}
-
-async function callOpenAICompatibleText(
-  endpoint: string,
-  apiKey: string | undefined,
-  model: string,
-  systemPrompt: string,
-  userPrompt: string
-): Promise<string | null> {
-  const trimmedKey = apiKey?.trim();
-  if (!trimmedKey) return null;
-
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${trimmedKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
-    }),
-  });
-
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const out = json.choices?.[0]?.message?.content ?? "";
-  return out ? cleanRewriteOutput(out) : null;
 }
 
 function fixBasicGrammar(text: string): string {
@@ -559,37 +508,10 @@ export async function rewriteEmailDraft(
     input.subject ? `\nSubject (for context only): ${input.subject}` : ""
   }\n\nEmail body:\n${input.text}`;
 
-  try {
-    const gemini = await callGeminiText(systemPrompt, userPrompt);
-    if (gemini) return { text: gemini, provider: "Gemini" };
-  } catch {
-    // Fall through to OpenAI, Groq, or deterministic fallback.
-  }
-
-  try {
-    const openai = await callOpenAICompatibleText(
-      "https://api.openai.com/v1/chat/completions",
-      process.env.OPENAI_API_KEY,
-      process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
-      systemPrompt,
-      userPrompt
-    );
-    if (openai) return { text: openai, provider: "OpenAI" };
-  } catch {
-    // Fall through to Groq or deterministic fallback.
-  }
-
-  try {
-    const groq = await callOpenAICompatibleText(
-      "https://api.groq.com/openai/v1/chat/completions",
-      process.env.GROQ_API_KEY,
-      process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
-      systemPrompt,
-      userPrompt
-    );
-    if (groq) return { text: groq, provider: "Groq" };
-  } catch {
-    // Fall through to deterministic fallback.
+  const result = await callAIProviders(systemPrompt, userPrompt, false);
+  if (result) {
+    const cleaned = cleanRewriteOutput(result.text);
+    if (cleaned) return { text: cleaned, provider: result.provider };
   }
 
   return { text: fallbackRewriteEmail(input), provider: "Local Helper" };
