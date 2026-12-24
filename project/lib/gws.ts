@@ -1,8 +1,4 @@
-import { execFile } from "node:child_process";
-import os from "node:os";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { readFile } from "node:fs/promises";
 
 export type GwsErrorCode =
   | "CLI_NOT_INSTALLED"
@@ -40,7 +36,7 @@ export interface GwsAuthStatus {
 }
 
 export const GWS_FULL_LOGIN_COMMAND =
-  "gws auth login --scopes https://www.googleapis.com/auth/gmail.compose,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/documents,https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/meetings.space.created";
+  "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN in your environment variables (from `gws auth export --unmasked`).";
 
 export interface GmailDraftInput {
   to: string;
@@ -71,112 +67,249 @@ export interface RemoteGmailDraft {
   time: string;
 }
 
-function getGwsBin(): string {
-  return process.env.GWS_CLI_BIN?.trim() || "gws";
+export interface RemoteGmailHistoryItem {
+  id: string;
+  threadId?: string;
+  from: string;
+  to: string;
+  subject: string;
+  snippet: string;
+  body: string;
+  date: string;
+  direction: "Sent" | "Received";
+  labelIds: string[];
 }
+
+export interface RemoteCalendarEvent {
+  id: string;
+  summary: string;
+  description: string;
+  start: string;
+  end: string;
+  meetLink?: string;
+  htmlLink?: string;
+  attendees: string[];
+  status: string;
+}
+
+export interface CreateCalendarEventInput {
+  summary: string;
+  start: string;
+  end: string;
+  description?: string;
+  attendees?: string[];
+  withMeet?: boolean;
+}
+
+export interface RemoteMeetSpace {
+  name: string;
+  meetingUri: string;
+  meetingCode: string;
+}
+
+export interface RemoteMeetConference {
+  name: string;
+  startTime: string;
+  endTime?: string;
+  space?: string;
+}
+
+export interface RemoteGoogleDoc {
+  id: string;
+  name: string;
+  modifiedTime: string;
+  webViewLink: string;
+  content?: string;
+}
+
+interface GoogleOAuthCreds {
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}
+
+let cachedToken: {
+  cacheKey: string;
+  accessToken: string;
+  expiresAt: number;
+} | null = null;
+
+let cachedStatus: {
+  cacheKey: string;
+  status: GwsAuthStatus;
+  expiresAt: number;
+} | null = null;
 
 function getGwsUserId(): string {
   return process.env.GWS_USER_ID?.trim() || "me";
 }
 
-function getGwsTimeoutMs(): number {
+function getTimeoutMs(): number {
   const parsed = Number(process.env.GWS_TIMEOUT_MS);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 20000;
 }
 
-function buildGwsEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  const optionalKeys = [
-    "GOOGLE_WORKSPACE_CLI_CLIENT_ID",
-    "GOOGLE_WORKSPACE_CLI_CLIENT_SECRET",
-    "GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE",
-  ] as const;
+async function resolveGoogleCreds(): Promise<GoogleOAuthCreds | null> {
+  const clientId =
+    process.env.GOOGLE_CLIENT_ID?.trim() ||
+    process.env.GOOGLE_WORKSPACE_CLI_CLIENT_ID?.trim();
+  const clientSecret =
+    process.env.GOOGLE_CLIENT_SECRET?.trim() ||
+    process.env.GOOGLE_WORKSPACE_CLI_CLIENT_SECRET?.trim();
+  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN?.trim();
 
-  for (const key of optionalKeys) {
-    if (!env[key]?.trim()) {
-      delete env[key];
+  if (clientId && clientSecret && refreshToken) {
+    return { clientId, clientSecret, refreshToken };
+  }
+
+  // Optional fallback if an unencrypted credentials JSON file path is provided.
+  const credsFile = process.env.GOOGLE_WORKSPACE_CLI_CREDENTIALS_FILE?.trim();
+  if (credsFile) {
+    try {
+      const raw = await readFile(credsFile, "utf8");
+      const parsed = JSON.parse(raw) as {
+        client_id?: string;
+        client_secret?: string;
+        refresh_token?: string;
+      };
+      if (parsed.client_id && parsed.client_secret && parsed.refresh_token) {
+        return {
+          clientId: parsed.client_id.trim(),
+          clientSecret: parsed.client_secret.trim(),
+          refreshToken: parsed.refresh_token.trim(),
+        };
+      }
+    } catch {
+      return null;
     }
   }
-  return env;
+
+  return null;
 }
 
-function classifyGwsError(err: unknown): GwsError {
-  if (err instanceof GwsError) return err;
+function credsCacheKey(creds: GoogleOAuthCreds): string {
+  return `${creds.clientId}:${creds.refreshToken.slice(-8)}`;
+}
 
-  const execErr = err as {
-    code?: string | number;
-    message?: string;
-    stderr?: string;
-    stdout?: string;
-  };
-  const combined = `${execErr.message ?? ""} ${execErr.stderr ?? ""} ${execErr.stdout ?? ""}`;
-  const lower = combined.toLowerCase();
-
-  if (execErr.code === "ENOENT" || lower.includes("enoent") || lower.includes("not found")) {
-    return new GwsError(
-      "CLI_NOT_INSTALLED",
-      "Google Workspace CLI (gws) is not installed. Run: npm install -g @googleworkspace/cli",
-      combined.trim()
+async function getGoogleAccessToken(): Promise<{
+  accessToken: string;
+  cacheKey: string;
+}> {
+  const creds = await resolveGoogleCreds();
+  if (!creds) {
+    throw new GwsError(
+      "NOT_AUTHENTICATED",
+      "Missing Google OAuth credentials. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN."
     );
   }
 
+  const key = credsCacheKey(creds);
   if (
-    lower.includes("auth login") ||
-    lower.includes("not authenticated") ||
+    cachedToken &&
+    cachedToken.cacheKey === key &&
+    Date.now() < cachedToken.expiresAt - 60_000
+  ) {
+    return { accessToken: cachedToken.accessToken, cacheKey: key };
+  }
+
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    signal: AbortSignal.timeout(getTimeoutMs()),
+    body: new URLSearchParams({
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      refresh_token: creds.refreshToken,
+      grant_type: "refresh_token",
+    }),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    cachedToken = null;
+    cachedStatus = null;
+    if (res.status === 400 || res.status === 401 || text.includes("invalid_grant")) {
+      throw new GwsError(
+        "NOT_AUTHENTICATED",
+        `Google OAuth token refresh failed (${res.status}). Regenerate GOOGLE_REFRESH_TOKEN.`,
+        text.slice(0, 300)
+      );
+    }
+    throw new GwsError(
+      "COMMAND_FAILED",
+      `Google OAuth token request failed (${res.status}).`,
+      text.slice(0, 300)
+    );
+  }
+
+  const data = JSON.parse(text) as { access_token?: string; expires_in?: number };
+  if (!data.access_token) {
+    throw new GwsError(
+      "NOT_AUTHENTICATED",
+      "Google OAuth response did not include an access_token."
+    );
+  }
+
+  const expiresAt = Date.now() + (data.expires_in ?? 3600) * 1000;
+  cachedToken = { cacheKey: key, accessToken: data.access_token, expiresAt };
+  return { accessToken: data.access_token, cacheKey: key };
+}
+
+function classifyGoogleError(err: unknown): GwsError {
+  if (err instanceof GwsError) return err;
+  const msg = err instanceof Error ? err.message : "Google API request failed";
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes("invalid_grant") ||
     lower.includes("unauthenticated") ||
     lower.includes("unauthorized") ||
-    lower.includes("no credentials") ||
-    lower.includes("invalid_grant") ||
     lower.includes("401")
   ) {
-    return new GwsError(
-      "NOT_AUTHENTICATED",
-      "gws is not logged into Gmail yet. Run: gws auth login",
-      combined.trim()
-    );
+    return new GwsError("NOT_AUTHENTICATED", msg);
   }
-
-  return new GwsError(
-    "COMMAND_FAILED",
-    execErr.stderr?.trim() || execErr.message || "gws command failed",
-    combined.trim()
-  );
+  return new GwsError("COMMAND_FAILED", msg);
 }
 
-async function execGwsRaw(args: string[]): Promise<{ stdout: string; stderr: string }> {
-  try {
-    const result = await execFileAsync(getGwsBin(), args, {
-      cwd: os.tmpdir(),
-      timeout: getGwsTimeoutMs(),
-      env: buildGwsEnv(),
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    return { stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
-  } catch (err) {
-    throw classifyGwsError(err);
+async function googleFetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const { accessToken } = await getGoogleAccessToken();
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${accessToken}`);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
   }
-}
 
-function parseJsonOutput<T>(raw: string): T {
-  const trimmed = raw.trim();
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    // Some CLI invocations prepend status lines before the JSON payload.
-    const startIdx = Math.min(
-      ...[trimmed.indexOf("{"), trimmed.indexOf("[")].filter((idx) => idx >= 0)
-    );
-    if (Number.isFinite(startIdx) && startIdx >= 0) {
-      return JSON.parse(trimmed.slice(startIdx)) as T;
+  const res = await fetch(url, {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(getTimeoutMs()),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    let message = `Google API error (${res.status})`;
+    try {
+      const parsed = JSON.parse(text) as {
+        error?: { message?: string } | string;
+      };
+      if (typeof parsed.error === "string") {
+        message = parsed.error;
+      } else if (parsed.error?.message) {
+        message = parsed.error.message;
+      }
+    } catch {
+      if (text.trim()) message = text.trim().slice(0, 240);
     }
-    throw new GwsError("COMMAND_FAILED", "Unexpected non-JSON output from gws CLI", trimmed);
-  }
-}
 
-/** Runs a gws command and parses its JSON response. */
-export async function runGwsJson<T>(args: string[]): Promise<T> {
-  const { stdout } = await execGwsRaw(args);
-  return parseJsonOutput<T>(stdout);
+    if (res.status === 401) {
+      cachedToken = null;
+      cachedStatus = null;
+      throw new GwsError("NOT_AUTHENTICATED", message, text.slice(0, 400));
+    }
+    throw new GwsError("COMMAND_FAILED", message, text.slice(0, 400));
+  }
+
+  if (!text.trim()) return {} as T;
+  return JSON.parse(text) as T;
 }
 
 function sanitizeHeaderValue(value: string): string {
@@ -224,112 +357,85 @@ function detectServiceFlags(scopes: string[]): GwsServiceFlags {
   };
 }
 
-/** Checks whether the gws CLI binary is installed and authenticated with Google Workspace. */
+/** Checks Google OAuth REST connectivity and authorized scopes (no gws binary required). */
 export async function getGwsAuthStatus(): Promise<GwsAuthStatus> {
   try {
-    const { stdout } = await execGwsRaw(["auth", "status"]);
-    try {
-      const data = parseJsonOutput<{
-        auth_method?: string;
-        client_config?: string;
-        client_config_exists?: boolean;
-        encrypted_credentials_exists?: boolean;
-        plain_credentials_exists?: boolean;
-        token_cache_exists?: boolean;
-        authenticated?: boolean;
-        loggedIn?: boolean;
-        email?: string;
-        account?: string;
-        user?: string;
-        scopes?: string[];
-      }>(stdout);
+    const { accessToken, cacheKey } = await getGoogleAccessToken();
+    if (
+      cachedStatus &&
+      cachedStatus.cacheKey === cacheKey &&
+      Date.now() < cachedStatus.expiresAt
+    ) {
+      return cachedStatus.status;
+    }
 
-      const account = data.email ?? data.account ?? data.user;
-      const scopes = Array.isArray(data.scopes) ? data.scopes : [];
-      const hasStoredAuth =
-        (typeof data.auth_method === "string" && data.auth_method !== "none") ||
-        Boolean(data.encrypted_credentials_exists) ||
-        Boolean(data.plain_credentials_exists) ||
-        Boolean(data.token_cache_exists);
-      const isAuthed = Boolean(
-        data.authenticated ?? data.loggedIn ?? (hasStoredAuth || account)
-      );
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(getTimeoutMs()) }
+    );
 
-      const hasEnvClient = Boolean(
-        process.env.GOOGLE_WORKSPACE_CLI_CLIENT_ID?.trim() &&
-          process.env.GOOGLE_WORKSPACE_CLI_CLIENT_SECRET?.trim()
-      );
-      const needsClientSecret =
-        !isAuthed && data.client_config_exists === false && !hasEnvClient;
-
+    if (!res.ok) {
+      cachedStatus = null;
       return {
         installed: true,
-        authenticated: isAuthed,
-        account,
-        scopes,
-        services: isAuthed ? detectServiceFlags(scopes) : undefined,
-        message: isAuthed
-          ? `Connected via gws CLI${account ? ` (${account})` : ""}`
-          : needsClientSecret
-            ? `gws CLI installed — add ${data.client_config || "~/.config/gws/client_secret.json"} and run \`gws auth login\`.`
-            : "gws CLI installed — run `gws auth login` to connect Google Workspace.",
-      };
-    } catch {
-      const lower = stdout.toLowerCase();
-      const isAuthed =
-        !lower.includes("not logged in") &&
-        !lower.includes("not authenticated") &&
-        (lower.includes("authenticated") || lower.includes("@"));
-      return {
-        installed: true,
-        authenticated: isAuthed,
-        message: isAuthed
-          ? "Connected via gws CLI"
-          : "gws CLI installed — run `gws auth login` to connect Google Workspace.",
+        authenticated: false,
+        message: `Google token validation failed (${res.status}). Check GOOGLE_REFRESH_TOKEN.`,
       };
     }
+
+    const info = (await res.json()) as { email?: string; scope?: string };
+    const scopes = info.scope ? info.scope.split(/\s+/).filter(Boolean) : [];
+    const status: GwsAuthStatus = {
+      installed: true,
+      authenticated: true,
+      account: info.email,
+      scopes,
+      services: detectServiceFlags(scopes),
+      message: info.email
+        ? `Connected via Google API (${info.email})`
+        : "Connected via Google API",
+    };
+
+    cachedStatus = {
+      cacheKey,
+      status,
+      expiresAt: Date.now() + 60_000,
+    };
+    return status;
   } catch (err) {
-    const gwsErr = classifyGwsError(err);
+    const gwsErr = classifyGoogleError(err);
     return {
-      installed: gwsErr.code !== "CLI_NOT_INSTALLED",
+      installed: true,
       authenticated: false,
       message: gwsErr.message,
     };
   }
 }
 
-/** Saves an email in Gmail Drafts via `gws gmail users drafts create` without sending it. */
+/** Saves an email in Gmail Drafts via Gmail REST API without sending it. */
 export async function createGmailDraft(input: GmailDraftInput): Promise<GmailDraftResult> {
+  const userId = encodeURIComponent(getGwsUserId());
   const raw = encodeMimeMessage({
     to: input.to,
     subject: input.subject,
     body: input.body,
   });
 
-  const bodyJson: { message: { raw: string; threadId?: string } } = {
-    message: {
-      raw,
-      ...(input.threadId ? { threadId: input.threadId } : {}),
-    },
-  };
-
-  const paramsJson = JSON.stringify({ userId: getGwsUserId() });
-  const data = await runGwsJson<{
+  const data = await googleFetchJson<{
     id?: string;
     message?: { id?: string; threadId?: string };
-  }>([
-    "gmail",
-    "users",
-    "drafts",
-    "create",
-    "--params",
-    paramsJson,
-    "--json",
-    JSON.stringify(bodyJson),
-  ]);
+  }>(`https://gmail.googleapis.com/gmail/v1/users/${userId}/drafts`, {
+    method: "POST",
+    body: JSON.stringify({
+      message: {
+        raw,
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+      },
+    }),
+  });
 
   if (!data.id) {
-    throw new GwsError("COMMAND_FAILED", "gws did not return a Gmail draft id");
+    throw new GwsError("COMMAND_FAILED", "Gmail API did not return a draft id");
   }
 
   return {
@@ -339,19 +445,16 @@ export async function createGmailDraft(input: GmailDraftInput): Promise<GmailDra
   };
 }
 
-/** Sends an existing Gmail draft by id via `gws gmail users drafts send`. */
+/** Sends an existing Gmail draft by id via Gmail REST API. */
 export async function sendGmailDraft(draftId: string): Promise<GmailSendResult> {
-  const paramsJson = JSON.stringify({ userId: getGwsUserId() });
-  const data = await runGwsJson<{ id?: string; threadId?: string }>([
-    "gmail",
-    "users",
-    "drafts",
-    "send",
-    "--params",
-    paramsJson,
-    "--json",
-    JSON.stringify({ id: draftId }),
-  ]);
+  const userId = encodeURIComponent(getGwsUserId());
+  const data = await googleFetchJson<{ id?: string; threadId?: string }>(
+    `https://gmail.googleapis.com/gmail/v1/users/${userId}/drafts/send`,
+    {
+      method: "POST",
+      body: JSON.stringify({ id: draftId }),
+    }
+  );
 
   return {
     messageId: data.id,
@@ -400,7 +503,7 @@ function readHeader(
   return headers?.find((h) => h.name?.toLowerCase() === lower)?.value?.trim() ?? "";
 }
 
-/** Lists recent Gmail drafts via `gws` CLI; returns an empty list if gws is not connected. */
+/** Lists recent Gmail drafts via Gmail REST API. */
 export async function listGmailDrafts(maxResults = 6): Promise<{
   status: GwsAuthStatus;
   drafts: RemoteGmailDraft[];
@@ -410,36 +513,31 @@ export async function listGmailDrafts(maxResults = 6): Promise<{
     return { status, drafts: [] };
   }
 
+  const userId = encodeURIComponent(getGwsUserId());
   try {
-    const listData = await runGwsJson<{
+    const listData = await googleFetchJson<{
       drafts?: Array<{ id?: string; message?: { id?: string } }>;
-    }>([
-      "gmail",
-      "users",
-      "drafts",
-      "list",
-      "--params",
-      JSON.stringify({ userId: getGwsUserId(), maxResults }),
-    ]);
+    }>(
+      `https://gmail.googleapis.com/gmail/v1/users/${userId}/drafts?maxResults=${encodeURIComponent(
+        String(maxResults)
+      )}`
+    );
 
     const refs = (listData.drafts ?? []).filter((d): d is { id: string } => Boolean(d.id));
     const settled = await Promise.allSettled(
       refs.slice(0, maxResults).map((ref) =>
-        runGwsJson<{
+        googleFetchJson<{
           id?: string;
           message?: {
             id?: string;
             snippet?: string;
             payload?: GmailPayloadPart;
           };
-        }>([
-          "gmail",
-          "users",
-          "drafts",
-          "get",
-          "--params",
-          JSON.stringify({ userId: getGwsUserId(), id: ref.id }),
-        ])
+        }>(
+          `https://gmail.googleapis.com/gmail/v1/users/${userId}/drafts/${encodeURIComponent(
+            ref.id
+          )}?format=full`
+        )
       )
     );
 
@@ -463,11 +561,11 @@ export async function listGmailDrafts(maxResults = 6): Promise<{
 
     return { status, drafts };
   } catch (err) {
-    const gwsErr = classifyGwsError(err);
-    if (gwsErr.code === "CLI_NOT_INSTALLED" || gwsErr.code === "NOT_AUTHENTICATED") {
+    const gwsErr = classifyGoogleError(err);
+    if (gwsErr.code === "NOT_AUTHENTICATED") {
       return {
         status: {
-          installed: gwsErr.code !== "CLI_NOT_INSTALLED",
+          installed: true,
           authenticated: false,
           message: gwsErr.message,
         },
@@ -476,19 +574,6 @@ export async function listGmailDrafts(maxResults = 6): Promise<{
     }
     return { status, drafts: [] };
   }
-}
-
-export interface RemoteGmailHistoryItem {
-  id: string;
-  threadId?: string;
-  from: string;
-  to: string;
-  subject: string;
-  snippet: string;
-  body: string;
-  date: string;
-  direction: "Sent" | "Received";
-  labelIds: string[];
 }
 
 function formatMessageDate(rawDate: string, internalDate?: string): string {
@@ -506,7 +591,7 @@ function formatMessageDate(rawDate: string, internalDate?: string): string {
   });
 }
 
-/** Lists recent sent and received Gmail messages via `gws gmail users messages`. */
+/** Lists recent sent and received Gmail messages via Gmail REST API. */
 export async function listGmailHistory(options?: {
   maxResults?: number;
   filter?: "all" | "sent" | "received";
@@ -524,56 +609,46 @@ export async function listGmailHistory(options?: {
     return {
       status,
       items: [],
-      error: `Gmail read scope (gmail.readonly) is not authorized yet. Run: ${GWS_FULL_LOGIN_COMMAND}`,
+      error: `Gmail read scope (gmail.readonly) is not authorized yet. ${GWS_FULL_LOGIN_COMMAND}`,
     };
   }
 
+  const userId = encodeURIComponent(getGwsUserId());
   const maxResults = Math.min(Math.max(options?.maxResults ?? 12, 1), 25);
-  const params: Record<string, unknown> = {
-    userId: getGwsUserId(),
-    maxResults,
-  };
+  const query = new URLSearchParams({ maxResults: String(maxResults) });
   if (options?.filter === "sent") {
-    params.labelIds = ["SENT"];
+    query.append("labelIds", "SENT");
   } else if (options?.filter === "received") {
-    params.labelIds = ["INBOX"];
+    query.append("labelIds", "INBOX");
   }
   if (options?.q?.trim()) {
-    params.q = options.q.trim();
+    query.set("q", options.q.trim());
   }
 
   try {
-    const listData = await runGwsJson<{
+    const listData = await googleFetchJson<{
       messages?: Array<{ id?: string; threadId?: string }>;
-    }>([
-      "gmail",
-      "users",
-      "messages",
-      "list",
-      "--params",
-      JSON.stringify(params),
-    ]);
+    }>(
+      `https://gmail.googleapis.com/gmail/v1/users/${userId}/messages?${query.toString()}`
+    );
 
-    const refs = (listData.messages ?? []).filter((m): m is { id: string; threadId?: string } =>
-      Boolean(m.id)
+    const refs = (listData.messages ?? []).filter(
+      (m): m is { id: string; threadId?: string } => Boolean(m.id)
     );
     const settled = await Promise.allSettled(
       refs.slice(0, maxResults).map((ref) =>
-        runGwsJson<{
+        googleFetchJson<{
           id?: string;
           threadId?: string;
           labelIds?: string[];
           snippet?: string;
           internalDate?: string;
           payload?: GmailPayloadPart;
-        }>([
-          "gmail",
-          "users",
-          "messages",
-          "get",
-          "--params",
-          JSON.stringify({ userId: getGwsUserId(), id: ref.id, format: "full" }),
-        ])
+        }>(
+          `https://gmail.googleapis.com/gmail/v1/users/${userId}/messages/${encodeURIComponent(
+            ref.id
+          )}?format=full`
+        )
       )
     );
 
@@ -601,11 +676,11 @@ export async function listGmailHistory(options?: {
 
     return { status, items };
   } catch (err) {
-    const gwsErr = classifyGwsError(err);
-    if (gwsErr.code === "CLI_NOT_INSTALLED" || gwsErr.code === "NOT_AUTHENTICATED") {
+    const gwsErr = classifyGoogleError(err);
+    if (gwsErr.code === "NOT_AUTHENTICATED") {
       return {
         status: {
-          installed: gwsErr.code !== "CLI_NOT_INSTALLED",
+          installed: true,
           authenticated: false,
           message: gwsErr.message,
         },
@@ -617,49 +692,48 @@ export async function listGmailHistory(options?: {
   }
 }
 
-export interface RemoteCalendarEvent {
-  id: string;
-  summary: string;
-  description: string;
-  start: string;
-  end: string;
-  meetLink?: string;
-  htmlLink?: string;
-  attendees: string[];
-  status: string;
-}
-
-export interface CreateCalendarEventInput {
-  summary: string;
-  start: string;
-  end: string;
+interface GoogleCalendarEventResponse {
+  id?: string;
+  summary?: string;
   description?: string;
-  attendees?: string[];
-  withMeet?: boolean;
+  status?: string;
+  htmlLink?: string;
+  hangoutLink?: string;
+  start?: { dateTime?: string; date?: string };
+  end?: { dateTime?: string; date?: string };
+  attendees?: Array<{ email?: string }>;
+  conferenceData?: {
+    entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
+  };
 }
 
-export interface RemoteMeetSpace {
-  name: string;
-  meetingUri: string;
-  meetingCode: string;
+function mapCalendarEvent(
+  ev: GoogleCalendarEventResponse,
+  fallbackId: string,
+  fallbackSummary = "(Untitled event)",
+  fallbackDescription = "",
+  fallbackStart = "",
+  fallbackEnd = ""
+): RemoteCalendarEvent {
+  const videoEntry = ev.conferenceData?.entryPoints?.find(
+    (ep) => ep.entryPointType === "video" && ep.uri
+  );
+  return {
+    id: ev.id || fallbackId,
+    summary: ev.summary || fallbackSummary,
+    description: ev.description || fallbackDescription,
+    start: ev.start?.dateTime || ev.start?.date || fallbackStart,
+    end: ev.end?.dateTime || ev.end?.date || fallbackEnd,
+    meetLink: ev.hangoutLink || videoEntry?.uri,
+    htmlLink: ev.htmlLink,
+    attendees: (ev.attendees ?? [])
+      .map((a) => a.email)
+      .filter((email): email is string => Boolean(email)),
+    status: ev.status || "confirmed",
+  };
 }
 
-export interface RemoteMeetConference {
-  name: string;
-  startTime: string;
-  endTime?: string;
-  space?: string;
-}
-
-export interface RemoteGoogleDoc {
-  id: string;
-  name: string;
-  modifiedTime: string;
-  webViewLink: string;
-  content?: string;
-}
-
-/** Lists upcoming Google Calendar events (and any attached Meet links) via `gws`. */
+/** Lists upcoming Google Calendar events (and attached Meet links) via Calendar REST API. */
 export async function listCalendarEvents(days = 7): Promise<{
   status: GwsAuthStatus;
   events: RemoteCalendarEvent[];
@@ -673,7 +747,7 @@ export async function listCalendarEvents(days = 7): Promise<{
     return {
       status,
       events: [],
-      error: `Calendar scope not authorized yet. Run: ${GWS_FULL_LOGIN_COMMAND}`,
+      error: `Calendar scope not authorized yet. ${GWS_FULL_LOGIN_COMMAND}`,
     };
   }
 
@@ -683,133 +757,94 @@ export async function listCalendarEvents(days = 7): Promise<{
     startOfDay.setHours(0, 0, 0, 0);
     const endWindow = new Date(startOfDay.getTime() + days * 24 * 60 * 60 * 1000);
 
-    const data = await runGwsJson<{
-      items?: Array<{
-        id?: string;
-        summary?: string;
-        description?: string;
-        status?: string;
-        htmlLink?: string;
-        hangoutLink?: string;
-        start?: { dateTime?: string; date?: string };
-        end?: { dateTime?: string; date?: string };
-        attendees?: Array<{ email?: string }>;
-        conferenceData?: {
-          entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
-        };
-      }>;
-    }>([
-      "calendar",
-      "events",
-      "list",
-      "--params",
-      JSON.stringify({
-        calendarId: "primary",
-        singleEvents: true,
-        orderBy: "startTime",
-        timeMin: startOfDay.toISOString(),
-        timeMax: endWindow.toISOString(),
-        maxResults: 20,
-      }),
-    ]);
-
-    const events: RemoteCalendarEvent[] = (data.items ?? []).map((ev, index) => {
-      const videoEntry = ev.conferenceData?.entryPoints?.find(
-        (ep) => ep.entryPointType === "video" && ep.uri
-      );
-      return {
-        id: ev.id || `cal-${index}`,
-        summary: ev.summary || "(Untitled event)",
-        description: ev.description || "",
-        start: ev.start?.dateTime || ev.start?.date || "",
-        end: ev.end?.dateTime || ev.end?.date || "",
-        meetLink: ev.hangoutLink || videoEntry?.uri,
-        htmlLink: ev.htmlLink,
-        attendees: (ev.attendees ?? [])
-          .map((a) => a.email)
-          .filter((email): email is string => Boolean(email)),
-        status: ev.status || "confirmed",
-      };
+    const query = new URLSearchParams({
+      singleEvents: "true",
+      orderBy: "startTime",
+      timeMin: startOfDay.toISOString(),
+      timeMax: endWindow.toISOString(),
+      maxResults: "20",
     });
 
+    const data = await googleFetchJson<{ items?: GoogleCalendarEventResponse[] }>(
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events?${query.toString()}`
+    );
+
+    const events = (data.items ?? []).map((ev, index) =>
+      mapCalendarEvent(ev, `cal-${index}`)
+    );
     return { status, events };
   } catch (err) {
-    const gwsErr = classifyGwsError(err);
+    const gwsErr = classifyGoogleError(err);
     return { status, events: [], error: gwsErr.message };
   }
 }
 
-/** Creates a Google Calendar event (optionally with an attached Google Meet link) via `gws calendar +insert`. */
+/** Creates a Google Calendar event (optionally with a Google Meet link) via Calendar REST API. */
 export async function createCalendarEvent(
   input: CreateCalendarEventInput
 ): Promise<RemoteCalendarEvent> {
-  const args = [
-    "calendar",
-    "+insert",
-    "--summary",
-    input.summary,
-    "--start",
-    input.start,
-    "--end",
-    input.end,
-  ];
+  const attendees = (input.attendees ?? [])
+    .map((email) => email.trim())
+    .filter(Boolean)
+    .map((email) => ({ email }));
+
+  const body: Record<string, unknown> = {
+    summary: input.summary,
+    start: { dateTime: input.start },
+    end: { dateTime: input.end },
+  };
   if (input.description?.trim()) {
-    args.push("--description", input.description.trim());
+    body.description = input.description.trim();
   }
-  for (const email of input.attendees ?? []) {
-    const trimmed = email.trim();
-    if (trimmed) {
-      args.push("--attendee", trimmed);
-    }
+  if (attendees.length > 0) {
+    body.attendees = attendees;
   }
   if (input.withMeet) {
-    args.push("--meet");
+    body.conferenceData = {
+      createRequest: {
+        requestId: `flowstate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        conferenceSolutionKey: { type: "hangoutsMeet" },
+      },
+    };
   }
 
-  const data = await runGwsJson<{
-    id?: string;
-    summary?: string;
-    description?: string;
-    status?: string;
-    htmlLink?: string;
-    hangoutLink?: string;
-    start?: { dateTime?: string; date?: string };
-    end?: { dateTime?: string; date?: string };
-    attendees?: Array<{ email?: string }>;
-    conferenceData?: {
-      entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
-    };
-  }>(args);
+  const url = input.withMeet
+    ? "https://www.googleapis.com/calendar/v3/calendars/primary/events?conferenceDataVersion=1"
+    : "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
-  const videoEntry = data.conferenceData?.entryPoints?.find(
-    (ep) => ep.entryPointType === "video" && ep.uri
+  const data = await googleFetchJson<GoogleCalendarEventResponse>(url, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+  return mapCalendarEvent(
+    data,
+    `cal-${Date.now()}`,
+    input.summary,
+    input.description || "",
+    input.start,
+    input.end
   );
-
-  return {
-    id: data.id || `cal-${Date.now()}`,
-    summary: data.summary || input.summary,
-    description: data.description || input.description || "",
-    start: data.start?.dateTime || data.start?.date || input.start,
-    end: data.end?.dateTime || data.end?.date || input.end,
-    meetLink: data.hangoutLink || videoEntry?.uri,
-    htmlLink: data.htmlLink,
-    attendees: (data.attendees ?? [])
-      .map((a) => a.email)
-      .filter((email): email is string => Boolean(email)),
-    status: data.status || "confirmed",
-  };
 }
 
-/** Creates an instant Google Meet room link via `gws meet spaces create`. */
+/** Creates an instant Google Meet room with OPEN access via Meet REST API v2. */
 export async function createMeetSpace(): Promise<RemoteMeetSpace> {
-  const data = await runGwsJson<{
+  const data = await googleFetchJson<{
     name?: string;
     meetingUri?: string;
     meetingCode?: string;
-  }>(["meet", "spaces", "create", "--json", "{}"]);
+  }>("https://meet.googleapis.com/v2/spaces", {
+    method: "POST",
+    body: JSON.stringify({
+      config: {
+        accessType: "OPEN",
+        entryPointAccess: "ALL",
+      },
+    }),
+  });
 
   if (!data.meetingUri) {
-    throw new GwsError("COMMAND_FAILED", "gws did not return a Google Meet URL");
+    throw new GwsError("COMMAND_FAILED", "Google Meet API did not return a meeting URL");
   }
 
   return {
@@ -819,7 +854,7 @@ export async function createMeetSpace(): Promise<RemoteMeetSpace> {
   };
 }
 
-/** Lists recent Google Meet conference records via `gws meet conferenceRecords list`. */
+/** Lists recent Google Meet conference records via Meet REST API v2. */
 export async function listMeetConferences(pageSize = 6): Promise<{
   conferences: RemoteMeetConference[];
   error?: string;
@@ -836,20 +871,18 @@ export async function listMeetConferences(pageSize = 6): Promise<{
   }
 
   try {
-    const data = await runGwsJson<{
+    const data = await googleFetchJson<{
       conferenceRecords?: Array<{
         name?: string;
         startTime?: string;
         endTime?: string;
         space?: string;
       }>;
-    }>([
-      "meet",
-      "conferenceRecords",
-      "list",
-      "--params",
-      JSON.stringify({ pageSize }),
-    ]);
+    }>(
+      `https://meet.googleapis.com/v2/conferenceRecords?pageSize=${encodeURIComponent(
+        String(pageSize)
+      )}`
+    );
 
     return {
       conferences: (data.conferenceRecords ?? []).map((item) => ({
@@ -860,12 +893,12 @@ export async function listMeetConferences(pageSize = 6): Promise<{
       })),
     };
   } catch (err) {
-    const gwsErr = classifyGwsError(err);
+    const gwsErr = classifyGoogleError(err);
     return { conferences: [], error: gwsErr.message };
   }
 }
 
-/** Lists recent Google Docs files via `gws drive files list`. */
+/** Lists recent Google Docs files via Google Drive REST API v3. */
 export async function listGoogleDocs(pageSize = 12): Promise<{
   status: GwsAuthStatus;
   docs: RemoteGoogleDoc[];
@@ -879,33 +912,32 @@ export async function listGoogleDocs(pageSize = 12): Promise<{
     return {
       status,
       docs: [],
-      error: `Google Docs / Drive scope not authorized yet. Run: ${GWS_FULL_LOGIN_COMMAND}`,
+      error: `Google Docs / Drive scope not authorized yet. ${GWS_FULL_LOGIN_COMMAND}`,
     };
   }
 
   try {
-    const data = await runGwsJson<{
+    const query = new URLSearchParams({
+      q: "mimeType='application/vnd.google-apps.document' and trashed=false",
+      pageSize: String(pageSize),
+      orderBy: "modifiedTime desc",
+      fields: "files(id,name,modifiedTime,webViewLink)",
+    });
+
+    const data = await googleFetchJson<{
       files?: Array<{
         id?: string;
         name?: string;
         modifiedTime?: string;
         webViewLink?: string;
       }>;
-    }>([
-      "drive",
-      "files",
-      "list",
-      "--params",
-      JSON.stringify({
-        q: "mimeType='application/vnd.google-apps.document' and trashed=false",
-        pageSize,
-        orderBy: "modifiedTime desc",
-        fields: "files(id,name,modifiedTime,webViewLink)",
-      }),
-    ]);
+    }>(`https://www.googleapis.com/drive/v3/files?${query.toString()}`);
 
     const docs: RemoteGoogleDoc[] = (data.files ?? [])
-      .filter((f): f is { id: string; name?: string; modifiedTime?: string; webViewLink?: string } => Boolean(f.id))
+      .filter(
+        (f): f is { id: string; name?: string; modifiedTime?: string; webViewLink?: string } =>
+          Boolean(f.id)
+      )
       .map((file) => ({
         id: file.id,
         name: file.name || "Untitled Document",
@@ -916,40 +948,57 @@ export async function listGoogleDocs(pageSize = 12): Promise<{
 
     return { status, docs };
   } catch (err) {
-    const gwsErr = classifyGwsError(err);
+    const gwsErr = classifyGoogleError(err);
     return { status, docs: [], error: gwsErr.message };
   }
 }
 
-/** Creates a Google Doc and optionally appends initial plain text via `gws docs`. */
+/** Appends plain text to an existing Google Doc via Google Docs REST API v1. */
+export async function appendToGoogleDoc(input: {
+  documentId: string;
+  text: string;
+}): Promise<void> {
+  const textToInsert = input.text.endsWith("\n") ? input.text : `${input.text}\n`;
+  await googleFetchJson(
+    `https://docs.googleapis.com/v1/documents/${encodeURIComponent(input.documentId)}:batchUpdate`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        requests: [
+          {
+            insertText: {
+              endOfSegmentLocation: {},
+              text: textToInsert,
+            },
+          },
+        ],
+      }),
+    }
+  );
+}
+
+/** Creates a Google Doc and optionally appends initial plain text via Docs REST API v1. */
 export async function createGoogleDoc(input: {
   title: string;
   content?: string;
 }): Promise<RemoteGoogleDoc> {
-  const created = await runGwsJson<{
+  const created = await googleFetchJson<{
     documentId?: string;
     title?: string;
-  }>([
-    "docs",
-    "documents",
-    "create",
-    "--json",
-    JSON.stringify({ title: input.title }),
-  ]);
+  }>("https://docs.googleapis.com/v1/documents", {
+    method: "POST",
+    body: JSON.stringify({ title: input.title }),
+  });
 
   if (!created.documentId) {
-    throw new GwsError("COMMAND_FAILED", "gws did not return a Google Doc documentId");
+    throw new GwsError("COMMAND_FAILED", "Google Docs API did not return a documentId");
   }
 
   if (input.content?.trim()) {
-    await execGwsRaw([
-      "docs",
-      "+write",
-      "--document",
-      created.documentId,
-      "--text",
-      input.content.trim(),
-    ]);
+    await appendToGoogleDoc({
+      documentId: created.documentId,
+      text: input.content.trim(),
+    });
   }
 
   return {
@@ -959,19 +1008,4 @@ export async function createGoogleDoc(input: {
     webViewLink: `https://docs.google.com/document/d/${created.documentId}/edit`,
     content: input.content?.trim() || "",
   };
-}
-
-/** Appends plain text to an existing Google Doc via `gws docs +write`. */
-export async function appendToGoogleDoc(input: {
-  documentId: string;
-  text: string;
-}): Promise<void> {
-  await execGwsRaw([
-    "docs",
-    "+write",
-    "--document",
-    input.documentId,
-    "--text",
-    input.text,
-  ]);
 }

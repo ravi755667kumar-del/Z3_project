@@ -29,6 +29,7 @@
 
 html {
   min-height: 100%;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -620,16 +621,69 @@ button:focus-visible {
 
 .legacy-header nav {
   display: flex;
-  gap: 37px;
-  color: #525755;
-  font-size: 12px;
+  align-items: center;
+  gap: 32px;
 }
 
-.legacy-header nav a:hover {
-  color: #267d61;
+.legacy-header nav a,
+.nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 2px;
+  color: #525755;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legacy-header nav a::after,
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0a0a0a 0%, #267d61 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legacy-header nav a:hover,
+.legacy-header nav a:focus-visible,
+.nav-link:hover,
+.nav-link:focus-visible {
+  color: #0a0a0a;
+}
+
+.legacy-header nav a[data-active="true"],
+.nav-link[data-active="true"] {
+  color: #1b5e48;
+}
+
+.legacy-header nav a:hover::after,
+.legacy-header nav a:focus-visible::after,
+.legacy-header nav a[data-active="true"]::after,
+.nav-link:hover::after,
+.nav-link:focus-visible::after,
+.nav-link[data-active="true"]::after {
+  transform: scaleX(1);
+}
+
+.legacy-header nav a:focus-visible,
+.nav-link:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid rgba(38, 125, 97, 0.5);
+  outline-offset: 4px;
 }
 
 .legacy-header-cta {
+  flex-shrink: 0;
   border: 1px solid #0a0a0a;
   border-radius: 5px;
   padding: 11px 15px;
@@ -637,13 +691,15 @@ button:focus-visible {
   color: #0a0a0a;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
 .legacy-header-cta span {
+  display: inline-block;
   margin-left: 8px;
   color: #267d61;
-  transition: color 0.2s ease;
+  transition: color 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .legacy-header-cta:hover {
@@ -653,6 +709,7 @@ button:focus-visible {
 
 .legacy-header-cta:hover span {
   color: #6bd4b1;
+  transform: translate(2px, -2px);
 }
 
 .legacy-hero {
@@ -1291,21 +1348,50 @@ button:focus-visible {
 }
 
 .legacy-analytics-copy > a {
+  position: relative;
   display: inline-flex;
+  align-items: center;
   gap: 9px;
   margin-top: 21px;
+  padding-bottom: 3px;
   color: #0a0a0a;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  transition: color 0.2s ease;
+  transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.legacy-analytics-copy > a:hover {
+.legacy-analytics-copy > a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: #267d61;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legacy-analytics-copy > a:hover,
+.legacy-analytics-copy > a:focus-visible {
   color: #267d61;
+}
+
+.legacy-analytics-copy > a:hover::after,
+.legacy-analytics-copy > a:focus-visible::after {
+  transform: scaleX(1);
 }
 
 .legacy-analytics-copy > a b {
+  display: inline-block;
   color: #267d61;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legacy-analytics-copy > a:hover b {
+  transform: translate(2px, -2px);
 }
 
 .analytics-preview {
@@ -1555,21 +1641,46 @@ button:focus-visible {
 }
 
 .legacy-footer a {
+  position: relative;
   margin-left: auto;
+  padding-bottom: 2px;
   color: #0a0a0a;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 600;
-  transition: color 0.2s ease;
+  transition: color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.legacy-footer a:hover {
+.legacy-footer a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: #267d61;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.legacy-footer a:hover,
+.legacy-footer a:focus-visible {
   color: #267d61;
+}
+
+.legacy-footer a:hover::after,
+.legacy-footer a:focus-visible::after {
+  transform: scaleX(1);
 }
 
 @media (max-width: 1000px) {
   .legacy-home {
     padding-left: 5%;
     padding-right: 5%;
+  }
+  .legacy-header nav {
+    gap: 22px;
   }
   .legacy-hero {
     grid-template-columns: 0.9fr 1.1fr;
@@ -1671,6 +1782,14 @@ button:focus-visible {
   .legacy-footer a {
     flex-basis: 100%;
     margin-left: 24px;
+  }
+  .legacy-footer a::after {
+    display: none;
+  }
+  .legacy-footer a:hover,
+  .legacy-footer a:focus-visible {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .domain-page {
     margin-top: 5px;
@@ -1868,8 +1987,10 @@ button:focus-visible {
 }
 
 .ws-nav-link {
-  min-height: 35px;
-  padding: 6px 11px;
+  position: relative;
+  min-height: 36px;
+  padding: 6px 11px 6px 12px;
+  border: 1px solid transparent;
   border-radius: 9px;
   display: flex;
   align-items: center;
@@ -1877,7 +1998,26 @@ button:focus-visible {
   color: #0a0a0a;
   font-size: 13px;
   font-weight: 500;
-  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.14s ease;
+}
+
+.ws-nav-link::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2.5px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  transform: translateY(-50%) scaleY(0);
+  opacity: 0;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
 }
 
 .ws-shell.is-collapsed .ws-nav-link {
@@ -1885,24 +2025,51 @@ button:focus-visible {
   padding: 8px;
 }
 
+.ws-shell.is-collapsed .ws-nav-link::before {
+  display: none;
+}
+
 .ws-nav-link:hover {
-  background: #f2f6f4;
-  color: #0a0a0a;
+  background: #eef5f2;
+  border-color: #dce8e3;
+  color: #1b5e48;
 }
 
 .ws-nav-link:hover .ws-nav-icon {
   color: #267d61;
+  transform: scale(1.06);
+}
+
+.ws-nav-link:active {
+  transform: scale(0.985);
+}
+
+.ws-nav-link:focus-visible {
+  outline: 2px solid rgba(38, 125, 97, 0.55);
+  outline-offset: 2px;
 }
 
 .ws-nav-link.active {
-  background: #267d61;
+  background: linear-gradient(135deg, #267d61 0%, #1b5e48 100%);
+  border-color: #1b5e48;
   color: #ffffff;
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(38, 125, 97, 0.22);
+  box-shadow: 0 5px 14px rgba(38, 125, 97, 0.24);
+}
+
+.ws-nav-link.active::before {
+  transform: translateY(-50%) scaleY(1);
+  opacity: 1;
+}
+
+.ws-nav-link.active:hover {
+  color: #ffffff;
+  border-color: #154d3b;
 }
 
 .ws-nav-link.active .ws-nav-icon {
   color: #ffffff;
+  transform: none;
 }
 
 .ws-nav-icon {
@@ -1912,7 +2079,7 @@ button:focus-visible {
   display: grid;
   place-items: center;
   color: #1f2422;
-  transition: color 0.16s ease;
+  transition: color 0.16s ease, transform 0.16s ease;
 }
 
 .ws-nav-icon svg {
@@ -1934,11 +2101,18 @@ button:focus-visible {
   color: #267d61;
   font-size: 11px;
   font-weight: 700;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.ws-nav-link:hover .ws-nav-badge {
+  background: #d7eae2;
+  color: #1b5e48;
 }
 
 .ws-nav-link.active .ws-nav-badge {
   background: rgba(255, 255, 255, 0.22);
   color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
 }
 
 .ws-sidebar-foot {
@@ -2257,7 +2431,10 @@ button:focus-visible {
   }
   .ws-shell.is-collapsed .ws-nav-link {
     justify-content: flex-start;
-    padding: 8px 11px;
+    padding: 6px 11px 6px 12px;
+  }
+  .ws-shell.is-collapsed .ws-nav-link::before {
+    display: block;
   }
   .ws-collapse-btn {
     display: none;
@@ -2317,6 +2494,25 @@ button:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .legacy-header nav a,
+  .legacy-header nav a::after,
+  .nav-link,
+  .nav-link::after,
+  .legacy-header-cta span,
+  .legacy-analytics-copy > a,
+  .legacy-analytics-copy > a::after,
+  .legacy-analytics-copy > a b,
+  .legacy-footer a,
+  .legacy-footer a::after,
+  .ws-nav-link,
+  .ws-nav-link::before,
+  .ws-nav-icon,
+  .ws-nav-badge {
+    transition: none;
+  }
   .typing-dot {
     animation: none;
     opacity: 0.75;

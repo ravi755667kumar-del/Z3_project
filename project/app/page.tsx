@@ -1,8 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { WorkspaceMark } from "./_components/WorkspaceMark";
+
+const navLinks = [
+  { href: "#analytics", label: "AI insights" },
+  { href: "#integrations", label: "Integrations" },
+  { href: "#inner-page", label: "Why flowstate" },
+];
+
+const subscribeHash = (onChange: () => void) => {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+};
+
+const getHashSnapshot = () => window.location.hash;
+const getHashServerSnapshot = () => "";
 
 const features = [
   {
@@ -169,6 +183,11 @@ function CheckIcon() {
 
 export default function Home() {
   const [activeFeature, setActiveFeature] = useState(0);
+  const activeHash = useSyncExternalStore(
+    subscribeHash,
+    getHashSnapshot,
+    getHashServerSnapshot
+  );
   const feature = features[activeFeature];
 
   return (
@@ -176,7 +195,22 @@ export default function Home() {
       <div className="legacy-home">
         <header className="legacy-header">
           <a className="legacy-wordmark" href="#home"><span>✳</span>flowstate<span className="wordmark-dot">.</span></a>
-          <nav aria-label="Main navigation"><a href="#analytics">AI insights</a><a href="#integrations">Integrations</a><a href="#inner-page">Why flowstate</a></nav>
+          <nav aria-label="Main navigation">
+            {navLinks.map((item) => {
+              const isActive = activeHash === item.href;
+              return (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  className="nav-link"
+                  data-active={isActive}
+                  aria-current={isActive ? "location" : undefined}
+                >
+                  {item.label}
+                </a>
+              );
+            })}
+          </nav>
           <Link className="legacy-header-cta" href="/workspace">Let&apos;s Start <span>↗</span></Link>
         </header>
         <section className="legacy-hero" id="home">
