@@ -175,7 +175,9 @@ export function ChatbotWidget() {
                       gwsReady ? "bg-[#267d61]" : "bg-[#6e7471]"
                     }`}
                   />
-                  {gwsReady ? "gws CLI Connected" : "gws CLI"}
+                  {gwsReady
+                    ? "gws CLI · Auto (Gemini → Groq)"
+                    : "Auto (Gemini → Groq)"}
                 </p>
               </div>
             </div>

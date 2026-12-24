@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { connection } from "next/server";
+import { getAutoAgentRouterStatus } from "@/lib/ai";
 import { getGwsAuthStatus, GWS_FULL_LOGIN_COMMAND } from "@/lib/gws";
 import { getStorageMode, readFlowstateData, updateFlowstateData } from "@/lib/store";
 
@@ -9,15 +10,18 @@ export async function GET() {
     getGwsAuthStatus(),
     readFlowstateData(),
   ]);
+  const aiRouter = getAutoAgentRouterStatus();
 
   return NextResponse.json({
     gwsStatus,
     storageMode: getStorageMode(),
     loginCommand: GWS_FULL_LOGIN_COMMAND,
     pausedIntegrations: store.pausedIntegrations,
+    aiRouter,
     configuredTokens: {
-      gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      gemini: aiRouter.configured.gemini,
+      groq: aiRouter.configured.groq,
+      openai: aiRouter.configured.openai,
     },
   });
 }

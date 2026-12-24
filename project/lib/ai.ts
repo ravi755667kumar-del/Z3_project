@@ -35,6 +35,7 @@ export interface AgentGenerationResult {
 }
 
 const EMAIL_ADDRESS_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 
 function buildSystemInstruction(nowIso: string): string {
@@ -155,7 +156,7 @@ async function callGeminiRaw(
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -213,27 +214,62 @@ async function callOpenAICompatibleRaw(
   return json.choices?.[0]?.message?.content ?? null;
 }
 
-async function callAIProviders(
-  systemPrompt: string,
-  userPrompt: string,
-  jsonMode: boolean
-): Promise<{ text: string; provider: string } | null> {
-  const providers: Array<{ name: string; run: () => Promise<string | null> }> = [
+export type AIProviderName = "Gemini" | "Groq" | "OpenAI" | "Local Helper";
+
+export interface AutoAgentRouterStatus {
+  mode: "auto";
+  order: Array<Exclude<AIProviderName, "Local Helper">>;
+  configured: {
+    gemini: boolean;
+    groq: boolean;
+    openai: boolean;
+  };
+  activePrimary: AIProviderName;
+}
+
+/** Returns the current AutoAgentRouter priority order and configured provider flags. */
+export function getAutoAgentRouterStatus(): AutoAgentRouterStatus {
+  const configured = {
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    groq: Boolean(process.env.GROQ_API_KEY?.trim()),
+    openai: Boolean(process.env.OPENAI_API_KEY?.trim()),
+  };
+  const activePrimary: AIProviderName = configured.gemini
+    ? "Gemini"
+    : configured.groq
+      ? "Groq"
+      : configured.openai
+        ? "OpenAI"
+        : "Local Helper";
+
+  return {
+    mode: "auto",
+    order: ["Gemini", "Groq", "OpenAI"],
+    configured,
+    activePrimary,
+  };
+}
+
+/**
+ * Automatically routes AI requests in strict priority order:
+ * 1. Gemini (always tried first when GEMINI_API_KEY is configured)
+ * 2. Groq (automatic failover if Gemini is missing, fails, times out, or returns invalid output)
+ * 3. OpenAI (optional tertiary fallback if OPENAI_API_KEY is configured)
+ */
+export async function autoAgentRouter<T = string>(options: {
+  systemPrompt: string;
+  userPrompt: string;
+  jsonMode: boolean;
+  parse?: (raw: string) => T | null;
+}): Promise<{ data: T; provider: Exclude<AIProviderName, "Local Helper"> } | null> {
+  const providers: Array<{
+    name: Exclude<AIProviderName, "Local Helper">;
+    run: () => Promise<string | null>;
+  }> = [
     {
       name: "Gemini",
-      run: () => callGeminiRaw(systemPrompt, userPrompt, jsonMode),
-    },
-    {
-      name: "OpenAI",
       run: () =>
-        callOpenAICompatibleRaw(
-          "https://api.openai.com/v1/chat/completions",
-          process.env.OPENAI_API_KEY,
-          process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
-          systemPrompt,
-          userPrompt,
-          jsonMode
-        ),
+        callGeminiRaw(options.systemPrompt, options.userPrompt, options.jsonMode),
     },
     {
       name: "Groq",
@@ -242,19 +278,37 @@ async function callAIProviders(
           "https://api.groq.com/openai/v1/chat/completions",
           process.env.GROQ_API_KEY,
           process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
-          systemPrompt,
-          userPrompt,
-          jsonMode
+          options.systemPrompt,
+          options.userPrompt,
+          options.jsonMode
+        ),
+    },
+    {
+      name: "OpenAI",
+      run: () =>
+        callOpenAICompatibleRaw(
+          "https://api.openai.com/v1/chat/completions",
+          process.env.OPENAI_API_KEY,
+          process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+          options.systemPrompt,
+          options.userPrompt,
+          options.jsonMode
         ),
     },
   ];
 
   for (const provider of providers) {
     try {
-      const text = await provider.run();
-      if (text?.trim()) return { text, provider: provider.name };
+      const raw = await provider.run();
+      if (!raw?.trim()) continue;
+      if (options.parse) {
+        const parsed = options.parse(raw);
+        if (parsed !== null) return { data: parsed, provider: provider.name };
+      } else {
+        return { data: raw as T, provider: provider.name };
+      }
     } catch {
-      // Fall through to next configured provider or deterministic fallback.
+      // Automatically fail over to the next provider in the router order.
     }
   }
   return null;
@@ -385,20 +439,26 @@ function buildFallbackReply(prompt: string, liveContext: string): AgentGeneratio
   };
 }
 
-/** Generates a chatbot response and optional Workspace actions using Gemini, OpenAI, Groq, or fallback. */
+/** Generates a chatbot response and optional Workspace actions via AutoAgentRouter (Gemini -> Groq -> fallback). */
 export async function generateAgentDraftOrReply(
   prompt: string,
   allowedTools: string[],
   liveContext = ""
 ): Promise<AgentGenerationResult> {
-  const result = await callAIProviders(
-    buildSystemInstruction(new Date().toISOString()),
-    `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
-    true
-  );
-  if (result) {
-    const parsed = parseStructuredJson(result.text);
-    if (parsed) return parsed;
+  const routed = await autoAgentRouter<AgentGenerationResult>({
+    systemPrompt: buildSystemInstruction(new Date().toISOString()),
+    userPrompt: `Enabled tools: ${allowedTools.join(", ") || "none"}.\nLive workspace context:\n${liveContext || "None"}\n\nUser prompt: ${prompt}`,
+    jsonMode: true,
+    parse: parseStructuredJson,
+  });
+  if (routed) {
+    const baseSource = routed.data.source?.trim();
+    const source = baseSource
+      ? baseSource.toLowerCase().includes(routed.provider.toLowerCase())
+        ? baseSource
+        : `${baseSource} · Auto (${routed.provider})`
+      : `Auto (${routed.provider})`;
+    return { ...routed.data, source };
   }
 
   return buildFallbackReply(prompt, liveContext);
@@ -498,7 +558,7 @@ function fallbackRewriteEmail({ text, action }: EmailRewriteInput): string {
     .replace(/\blet me know\b/gi, "please let me know");
 }
 
-/** Rewrites an email draft using Gemini, OpenAI, Groq, or a deterministic fallback. */
+/** Rewrites an email draft via AutoAgentRouter (Gemini -> Groq -> fallback). */
 export async function rewriteEmailDraft(
   input: EmailRewriteInput
 ): Promise<EmailRewriteResult> {
@@ -508,10 +568,17 @@ export async function rewriteEmailDraft(
     input.subject ? `\nSubject (for context only): ${input.subject}` : ""
   }\n\nEmail body:\n${input.text}`;
 
-  const result = await callAIProviders(systemPrompt, userPrompt, false);
-  if (result) {
-    const cleaned = cleanRewriteOutput(result.text);
-    if (cleaned) return { text: cleaned, provider: result.provider };
+  const routed = await autoAgentRouter<string>({
+    systemPrompt,
+    userPrompt,
+    jsonMode: false,
+    parse: (raw) => {
+      const cleaned = cleanRewriteOutput(raw);
+      return cleaned || null;
+    },
+  });
+  if (routed) {
+    return { text: routed.data, provider: routed.provider };
   }
 
   return { text: fallbackRewriteEmail(input), provider: "Local Helper" };

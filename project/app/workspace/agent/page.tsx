@@ -147,10 +147,10 @@ export default function AgentPage() {
                 <h2 className="text-sm font-bold text-[#0a0a0a]">Flowstate Co-Pilot</h2>
                 <p className="text-xs text-[#565b59]">
                   {gwsConnected
-                    ? "Connected to your workspace via gws CLI"
+                    ? "Auto mode: Gemini first, then Groq · gws CLI"
                     : gwsStatus
                       ? gwsStatus.message
-                      : "Connected to your workspace via gws CLI"}
+                      : "Auto mode: Gemini first, then Groq · gws CLI"}
                 </p>
               </div>
             </div>
